@@ -8,4 +8,4 @@ curl -o uniprot.fna.gz "https://rest.uniprot.org/uniprotkb/stream?compressed=tru
 
 # unzip and move to data directory
 gunzip uniprot.fna.gz
-mv uniprot.fna ../data/uniprot.fna
+mv uniprot.fna ../../data/uniprot.fna
