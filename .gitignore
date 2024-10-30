@@ -1,1 +1,11 @@
+*
+!/**/
+!*.*
 src/clstr/target
+*.clstr
+*.fasta
+data/cd_hit/uniprot_virus_unreviewed
+data/cd_hit/uniprot_virus_unreviewed.top500.clstr
+data/cd_hit/uniprot_virus_unreviewed.clstr
+data/uniprot_virus.fa.gz
+
