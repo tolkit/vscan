@@ -18,6 +18,10 @@
  *             a gap and then look frameshifted downstream.
  *   -q        quiet; the per-sequence chatter is useless over a read set.
  *
+ * prodigal also refuses any sequence over 32 Mbp, which whole plant
+ * chromosomes exceed, so over-long sequences are windowed for the prodigal
+ * call and the coordinates are put back afterwards.  See the script body.
+ *
  * Caveat worth keeping in view: prodigal's models are prokaryotic.  It is
  * used here as a fast, uniform six-frame gene caller for hallmark detection
  * of long ORFs (class I capsids/polymerases, class VII ORFs), not as the
@@ -63,14 +67,59 @@ process TRANSLATE {
             ;;
     esac
 
+    # prodigal refuses any single sequence over 32 Mbp, and plant chromosomes
+    # are routinely bigger: of the five test assemblies, four had a chromosome
+    # between 39.9 and 57.8 Mbp and every one of them failed with exit 56,
+    # "Sequence too long (max 32000000 permitted)".
+    #
+    # So anything over the window size is cut into overlapping windows FOR THE
+    # PRODIGAL CALL ONLY, and `unchunk` puts the protein coordinates back into
+    # ${prefix}.screen.fa space afterwards.  Nothing downstream sees a window:
+    # that matters because the locus_id carries the parent sequence id, and
+    # drop_self_alignments() discards an assembly-arm candidate's hit to its
+    # own position by matching the PAF target against that id.  Loci named
+    # after windows would therefore make every assembly-arm candidate look
+    # integrated.
+    #
+    # Reads are far shorter than the window, so the read arm skips both steps
+    # and prodigal reads screen.fa directly -- no extra pass over a read set.
+    MAXSEQ=\$(seqkit fx2tab --name --only-id --length ${prefix}.screen.fa \\
+        | awk -F'\\t' 'BEGIN {m = 0} {if (\$2 > m) m = \$2} END {print m + 0}')
+
+    PRODIGAL_IN=${prefix}.screen.fa
+    CHUNKED=no
+    if [ "\$MAXSEQ" -gt ${params.prodigal_window_bp} ]; then
+        candidate_loci.py chunk \\
+            --fasta ${prefix}.screen.fa \\
+            --window ${params.prodigal_window_bp} \\
+            --overlap ${params.prodigal_window_overlap_bp} \\
+            --out ${prefix}.chunks.fa
+        PRODIGAL_IN=${prefix}.chunks.fa
+        CHUNKED=yes
+    fi
+
     prodigal \\
         -p meta \\
         -m \\
         -q \\
-        -i ${prefix}.screen.fa \\
-        -a ${prefix}.proteins.faa \\
+        -i "\$PRODIGAL_IN" \\
+        -a ${prefix}.raw.faa \\
         -d ${prefix}.genes.fna \\
         -f gff \\
-        -o ${prefix}.genes.gff
+        -o ${prefix}.raw.gff
+
+    if [ "\$CHUNKED" = yes ]; then
+        candidate_loci.py unchunk \\
+            --proteins ${prefix}.raw.faa \\
+            --gff ${prefix}.raw.gff \\
+            --out-proteins ${prefix}.proteins.faa \\
+            --out-gff ${prefix}.genes.gff
+        rm -f ${prefix}.chunks.fa
+    else
+        mv ${prefix}.raw.faa ${prefix}.proteins.faa
+        mv ${prefix}.raw.gff ${prefix}.genes.gff
+    fi
+
+    rm -f ${prefix}.raw.faa ${prefix}.raw.gff ${prefix}.genes.fna
     """
 }

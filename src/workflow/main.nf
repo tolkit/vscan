@@ -144,15 +144,4 @@ workflow {
         )
     }
 
-    workflow.onComplete {
-        log.info """
-        vscan finished: ${workflow.success ? 'OK' : 'FAILED'} (${workflow.duration})
-
-        Results          ${params.outdir}
-        Per-genome cost  ${params.outdir}/pipeline_info/trace_*.txt
-                         realtime x cpus summed over tasks is the core-hour figure
-                         for the full survey; peak_rss is what the next round of
-                         memory requests should be sized from.
-        """.stripIndent()
-    }
 }

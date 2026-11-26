@@ -227,10 +227,12 @@ LIB="$HMMDIR/decoys.hmm"
 KEYS="$LOGDIR/decoys.pfam_ids.txt"
 MANIFEST="$HMMDIR/decoys.manifest.tsv"
 
-# Column order in spec/decoys.tsv:
-#   1 marker_id  2 baltimore_class  3 marker_name  4 role
-#   5 source     6 source_accession 7 required     8 notes
-awk -F'\t' 'NR > 1 && $5 == "pfam" && $6 != "TODO" { print $6 }' "$SPEC" \
+# Column order in spec/decoys.tsv.  NOTE the decoy_family column at 2, which
+# the per-class profile specs do not have: decoys.tsv is one field wider than
+# spec/class_*.tsv, so the field numbers here do NOT match build_profiles.bash.
+#   1 marker_id  2 decoy_family     3 baltimore_class  4 marker_name
+#   5 role       6 source           7 source_accession 8 required  9 notes
+awk -F'\t' 'NR > 1 && $6 == "pfam" && $7 != "TODO" { print $7 }' "$SPEC" \
   | sort -u > "$LOGDIR/decoys.pfam_acc.txt"
 
 awk -F'\t' '
@@ -283,8 +285,8 @@ else
   exit 1
 fi
 
-{ printf 'marker_id\tmarker_name\tsource\tsource_accession\tnotes\n'
-  awk -F'\t' 'NR > 1 && $6 != "TODO" { print $1 "\t" $3 "\t" $5 "\t" $6 "\t" $8 }' "$SPEC"
+{ printf 'marker_id\tdecoy_family\tmarker_name\tsource\tsource_accession\tnotes\n'
+  awk -F'\t' 'NR > 1 && $7 != "TODO" { print $1 "\t" $2 "\t" $4 "\t" $6 "\t" $7 "\t" $9 }' "$SPEC"
 } > "$MANIFEST"
 
 # -----------------------------------------------------------------------------
@@ -318,8 +320,8 @@ say "wrote $MARGIN_CONF"
 # -----------------------------------------------------------------------------
 
 TODO_REPORT="$LIBDIR/decoys_todo.tsv"
-{ printf 'marker_id\tmarker_name\tsource\tnotes\n'
-  awk -F'\t' 'NR > 1 && $6 == "TODO" { print $1 "\t" $3 "\t" $5 "\t" $8 }' "$SPEC"
+{ printf 'marker_id\tdecoy_family\tmarker_name\tsource\tnotes\n'
+  awk -F'\t' 'NR > 1 && $7 == "TODO" { print $1 "\t" $2 "\t" $4 "\t" $6 "\t" $9 }' "$SPEC"
 } > "$TODO_REPORT"
 
 say ""
