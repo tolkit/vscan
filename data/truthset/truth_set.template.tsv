@@ -1,0 +1,25 @@
+# vscan benchmark truth set
+#
+# One row per labelled locus. Fill every TODO; the validator refuses the
+# file while any remain, because a half-filled truth set still scores.
+#
+# label must be one of:
+#   integrated_silenced       a fossil element
+#   integrated_reactivatable  intact and de-repressed enough to release virus
+#   episomal                  a free, replicating molecule
+#   decoy                     a host sequence that must NOT be called
+#
+# Aim for a few hundred rows in total, with at least 10 per scored class.
+# Lines beginning with # are ignored.
+#
+locus_id	label	species	taxid	accession	seq_id	start	end	baltimore_class	decoy_family	source	citation	curator	date_added	notes
+ebsv_mbal_01	integrated_reactivatable	Musa balbisiana	TODO	TODO	TODO			VII		endogenous banana streak virus, characterised infective allele	TODO	TODO	TODO	Positive control for the reactivatable class. Only a handful of these exist; record which allele and which published assay established infectivity.
+ecv_fossil_01	integrated_silenced	TODO	TODO	TODO	TODO			VII		endogenous caulimovirid locus, published tracheophyte survey	TODO	TODO	TODO	Bulk positives for the fossil class, already placed phylogenetically. Record the reverse-transcriptase copy identifier used in the source survey.
+ictv_begomovirus_01	episomal	TODO	TODO	TODO				II		ICTV exemplar genome, Begomovirus, spiked into host reads	TODO	TODO	TODO	Spiked rather than natural: no natural episomal positive has known ground truth. Record the spike-in abundance series this exemplar was injected at.
+ictv_caulimovirus_01	episomal	TODO	TODO	TODO				VII		ICTV exemplar genome, Caulimovirus, spiked into host reads	TODO	TODO	TODO	Cauliflower mosaic virus is the one well-documented Brassicaceae DNA virus.
+class_i_positive_01	integrated_silenced	TODO	TODO	TODO				I		endogenous dsDNA viral element; candidate source is the published survey of lineage-specific accumulation across eukaryotic assemblies	TODO	TODO	TODO	GAP: the truth set as originally specified has no class I positives, although the profile library covers class I. Element content above 12% was reported in some bivalves, insects and corals against under 1% in green plants, so positives exist and should be drawn from there.
+decoy_metaviridae_rt_01	decoy	TODO	TODO	TODO					metaviridae_rt	Metaviridae reverse transcriptase	TODO	TODO	TODO	The hardest decoy: likely sister group to the caulimovirids. If specificity fails anywhere it fails here, and the measured false-positive rate against this family should be reported separately from the rest.
+decoy_copia_rt_01	decoy	TODO	TODO	TODO					ty1_copia_rt	Ty1/copia LTR retrotransposon reverse transcriptase	TODO	TODO	TODO	Homologous to caulimovirid RT; abundant in every plant genome.
+decoy_gypsy_rt_01	decoy	TODO	TODO	TODO					ty3_gypsy_rt	Ty3/gypsy LTR retrotransposon reverse transcriptase	TODO	TODO	TODO	
+decoy_helitron_huh_01	decoy	TODO	TODO	TODO					helitron_huh	helitron HUH endonuclease	TODO	TODO	TODO	Collides with the class II replication-associated protein marker.
+decoy_polinton_capsid_01	decoy	TODO	TODO	TODO					polinton_capsid	Polinton capsid and packaging genes	TODO	TODO	TODO	Collides with the class I major capsid protein and packaging ATPase markers.

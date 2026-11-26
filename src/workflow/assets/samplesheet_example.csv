@@ -1,0 +1,4 @@
+sample_id,species,taxid,arm,assembly_accession,assembly,reads,bam,genotype,srna
+EXAMPLE_ASSEMBLY_ARM,Genus species,0000,assembly,,/lustre/scratch122/tol/PLACEHOLDER/assembly.fa,,,,
+EXAMPLE_READ_ARM,Genus species,0000,read,,/lustre/scratch122/tol/PLACEHOLDER/assembly.fa,/lustre/scratch122/tol/PLACEHOLDER/hifi_reads.fastq.gz,,,
+EXAMPLE_READ_ARM_FULL,Genus species,0000,read,,/lustre/scratch122/tol/PLACEHOLDER/assembly.fa,/lustre/scratch122/tol/PLACEHOLDER/hifi_reads.fastq.gz,/lustre/scratch122/tol/PLACEHOLDER/hifi_aligned.bam,/lustre/scratch122/tol/PLACEHOLDER/genotype.tsv,/lustre/scratch122/tol/PLACEHOLDER/srna.tsv

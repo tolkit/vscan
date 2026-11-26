@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vscan-classify"
+version = "0.1.0"
+description = "Classify DNA-virus loci as fossil, reactivatable or episomal, and benchmark the result."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["virus", "endogenous viral element", "pararetrovirus", "CRESS", "HiFi"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Programming Language :: Python :: 3",
+]
+
+# The core -- schema, evidence, classify, benchmark, lod, truthset, cli --
+# needs nothing beyond the standard library, so a compute node that is only
+# classifying does not have to carry a plotting stack.
+dependencies = []
+
+[project.optional-dependencies]
+# Only `vscan-classify plot` needs this.
+plots = ["matplotlib>=3.5"]
+
+[project.scripts]
+vscan-classify = "vscan_classify.cli:main"
+
+[tool.setuptools]
+packages = ["vscan_classify"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The tests are plain unittest.TestCase classes, so they run under both
+# `python3 -m unittest discover -s tests` and pytest.

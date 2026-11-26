@@ -1,0 +1,12 @@
+Placeholder for an optional input that was not supplied.
+
+Nextflow needs a real file to stage into an optional `path` input slot.  When
+a process is handed THIS file, it omits the corresponding flag from the call
+to vscan_classify, so the evidence channel ends up as an empty cell.
+
+That is the whole point: an empty cell means "never measured", which is a
+different statement from a measured negative.  `no_flank` means we mapped the
+read to the host assembly and found no host sequence either side; an empty
+host_flank cell means we never mapped it.  Do not replace this placeholder
+with an empty data file -- an empty PAF or an empty BED would be read as a
+negative result.

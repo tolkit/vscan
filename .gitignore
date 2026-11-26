@@ -9,3 +9,15 @@ data/cd_hit/uniprot_virus_unreviewed.top500.clstr
 data/cd_hit/uniprot_virus_unreviewed.clstr
 data/uniprot_virus.fa.gz
 
+
+# Python bytecode. The `!*.*` rule above un-ignores anything containing a dot,
+# which otherwise sweeps .pyc files straight into the index.
+__pycache__/
+*.pyc
+
+# Nextflow run artefacts. The manifest under data/ is deliberately NOT ignored:
+# it is the pre-registered sampling frame and belongs in the history.
+.nextflow/
+.nextflow.log*
+work/
+results/
