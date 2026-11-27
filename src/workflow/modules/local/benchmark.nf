@@ -38,7 +38,10 @@ process BENCHMARK {
     path "benchmark/pr_curve.tsv", emit: pr_curve, optional: true
 
     script:
-    def present = { f -> f && f.name != 'no_file.txt' }
+    // Last path segment, not `.name`: for a stageAs'd path `.name` keeps the
+    // staging subdirectory, so a `.name` comparison never excludes the
+    // placeholder.  See the longer note in build_evidence.nf.
+    def present = { f -> f && "${f}".tokenize('/').last() != 'no_file.txt' }
     def baselines = []
     if (present.call(baseline_caulifinder)) baselines << "--baseline caulifinder=${baseline_caulifinder}"
     if (present.call(baseline_genomad))     baselines << "--baseline genomad=${baseline_genomad}"

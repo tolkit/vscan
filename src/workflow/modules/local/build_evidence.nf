@@ -57,7 +57,14 @@ process BUILD_EVIDENCE {
 
     script:
     def prefix = meta.id
-    def present = { f -> f && f.name != 'no_file.txt' }
+    // Take the last path segment, not `.name`.  For a path staged with a
+    // subdirectory pattern, `.name` returns the staged path INCLUDING that
+    // directory -- "in_self/no_file.txt", not "no_file.txt" -- so comparing it
+    // against the bare placeholder name never matched and every absent
+    // optional input was passed to the classifier, which then tried to parse
+    // the placeholder text as PAF.  The stageAs above is what makes `.name`
+    // behave this way, so the collision fix is what broke the guard.
+    def present = { f -> f && "${f}".tokenize('/').last() != 'no_file.txt' }
     def args = []
     if (present.call(classes))  args << "--profile-spec ${classes}"
     if (present.call(decoys))   args << "--decoys ${decoys}"

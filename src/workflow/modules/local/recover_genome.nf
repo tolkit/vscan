@@ -60,7 +60,10 @@ process RECOVER_GENOME {
 
     script:
     def prefix = meta.id
-    def present = { f -> f && f.name != 'no_file.txt' }
+    // Last path segment, not `.name`: for a stageAs'd path `.name` keeps the
+    // staging subdirectory, so a `.name` comparison never excludes the
+    // placeholder.  See the longer note in build_evidence.nf.
+    def present = { f -> f && "${f}".tokenize('/').last() != 'no_file.txt' }
     def self_arg = present.call(self_paf) ? "--self-align ${self_paf}" : ''
     // Rotating every genome to a motif is opt-in: the geminivirus origin
     // nonanucleotide is not the origin of every CRESS virus, and silently
