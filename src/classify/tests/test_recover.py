@@ -9,6 +9,7 @@ is the claim the step is for.
 
 from __future__ import annotations
 
+import argparse
 import io
 import os
 import random
@@ -29,6 +30,7 @@ from vscan_classify.recover import (
     reverse_complement,
     rotate,
     rotate_to_motif,
+    safe_stem,
     score_unit_length,
     split_into_copies,
     unit_length_from_paf,
@@ -407,6 +409,95 @@ class TestOutput(unittest.TestCase):
             n_fasta, n_rows = write_genomes(fasta, table, [empty])
             self.assertEqual(n_fasta, 0)
             self.assertEqual(n_rows, 1, "it is still reported in the table")
+
+
+class TestPerLocusFilenames(unittest.TestCase):
+    """A locus_id is a join key, not a filename.
+
+    Every read set in the five-species pilot is PacBio CCS, so every read is
+    named `m64097e_210221_172213/3344643/ccs` and every read-arm locus_id
+    therefore contains two slashes.  Writing `copies/<locus_id>.copies.fa`
+    asked the filesystem for a path three directories deep that nobody had
+    created, and RECOVER_GENOME died with ENOENT on the first locus it had
+    anything to recover from -- after the whole pipeline had run.
+    """
+
+    PACBIO = "lpJunEffu1_read__m64097e_210221_172213/3344643/ccs__1_12418"
+
+    def test_a_pacbio_locus_id_becomes_one_legal_path_component(self):
+        stem = safe_stem(self.PACBIO)
+        self.assertNotIn("/", stem)
+        self.assertEqual(stem, os.path.basename(stem))
+        # Still readable: the read name survives, only the separators change.
+        self.assertIn("m64097e_210221_172213", stem)
+        self.assertIn("12418", stem)
+
+    def test_ids_that_sanitise_alike_do_not_share_a_file(self):
+        taken: set[str] = set()
+        first = safe_stem("S1__read/1__1_900", taken)
+        second = safe_stem("S1__read_1__1_900", taken)
+        self.assertNotEqual(
+            first, second, "one locus would have overwritten the other's copies"
+        )
+
+    def test_a_stem_is_short_enough_to_be_a_filename(self):
+        stem = safe_stem("S1__" + "x" * 500 + "__1_900")
+        self.assertLessEqual(len(stem), 200)
+
+    def test_copies_and_consensus_round_trip_a_slashed_locus_id(self):
+        """The end-to-end regression: write the copies, then find them again."""
+        from vscan_classify import cli
+
+        genome = random_genome(900, seed=31)
+        with tempfile.TemporaryDirectory() as directory:
+            candidates = os.path.join(directory, "candidates.tsv")
+            with open(candidates, "w", encoding="utf-8") as handle:
+                handle.write("locus_id\tcircularity\ttandem_copies\n")
+                handle.write(f"{self.PACBIO}\tconcatemer\t3\n")
+            fasta = os.path.join(directory, "candidates.fa")
+            with open(fasta, "w", encoding="utf-8") as handle:
+                handle.write(f">{self.PACBIO}\n{genome * 3}\n")
+
+            out_dir = os.path.join(directory, "copies")
+            cli.cmd_recover(
+                argparse.Namespace(
+                    recover_command="copies",
+                    candidates=candidates,
+                    candidate_fasta=fasta,
+                    calls=None,
+                    self_align=None,
+                    out_dir=out_dir,
+                    min_copies=2,
+                    min_unit_bp=300,
+                    max_unit_bp=50000,
+                )
+            )
+
+            index = os.path.join(out_dir, "index.tsv")
+            with open(index, encoding="utf-8") as handle:
+                header = handle.readline().rstrip("\n").split("\t")
+                row = dict(zip(header, handle.readline().rstrip("\n").split("\t")))
+            # The locus_id itself is untouched; only the filename is sanitised.
+            self.assertEqual(row["locus_id"], self.PACBIO)
+            self.assertNotIn("/", row["copies_fasta"])
+            self.assertTrue(os.path.exists(os.path.join(out_dir, row["copies_fasta"])))
+
+            # The consensus step has to find that file again from the index.
+            out_fasta = os.path.join(directory, "genomes.fa")
+            out_table = os.path.join(directory, "genomes.tsv")
+            cli.cmd_recover(
+                argparse.Namespace(
+                    recover_command="consensus",
+                    alignments=out_dir,
+                    index=index,
+                    out_fasta=out_fasta,
+                    out_table=out_table,
+                    origin_motif=None,
+                )
+            )
+            recovered = list(read_fasta(out_fasta))
+            self.assertEqual(len(recovered), 1)
+            self.assertEqual(len(recovered[0][1]), 900)
 
 
 if __name__ == "__main__":

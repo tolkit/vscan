@@ -656,14 +656,25 @@ INDEX_COLUMNS = (
 
 
 def cmd_recover(args: argparse.Namespace) -> int:
-    from .recover import recover_from_copies, read_fasta, write_fasta, write_genomes
+    from .recover import (
+        recover_from_copies,
+        read_fasta,
+        safe_stem,
+        write_fasta,
+        write_genomes,
+    )
 
     if args.recover_command == "copies":
         prepared = _prepare_copies(args)
         os.makedirs(args.out_dir, exist_ok=True)
         rows = []
+        # The filename is a sanitised stem, not the locus_id: a PacBio CCS read
+        # name contains slashes, so the locus_id is not a legal filename.  See
+        # safe_stem() in recover.py.  `taken` keeps the stems distinct.
+        taken: set[str] = set()
         for metadata, copies in prepared:
-            path = os.path.join(args.out_dir, f"{metadata['locus_id']}.copies.fa")
+            stem = safe_stem(metadata["locus_id"], taken)
+            path = os.path.join(args.out_dir, f"{stem}.copies.fa")
             write_fasta(
                 path,
                 (
@@ -687,12 +698,18 @@ def cmd_recover(args: argparse.Namespace) -> int:
             locus_id = (row.get("locus_id") or "").strip()
             if not locus_id:
                 continue
-            name = (row.get("copies_fasta") or f"{locus_id}.copies.fa").strip()
+            # index.tsv names the file; the fallback reconstructs the same
+            # sanitised stem rather than the locus_id, which is not a legal
+            # filename for a PacBio read (see safe_stem in recover.py).
+            name = (row.get("copies_fasta") or "").strip()
+            if not name:
+                name = f"{safe_stem(locus_id)}.copies.fa"
+            stem = name[: -len(".copies.fa")] if name.endswith(".copies.fa") else name
             path = os.path.join(args.alignments, name)
             if not os.path.exists(path):
                 # Aligners conventionally add their own suffix.
                 for suffix in (".aln", ".aln.fa", ".mafft.fa"):
-                    candidate = os.path.join(args.alignments, f"{locus_id}{suffix}")
+                    candidate = os.path.join(args.alignments, f"{stem}{suffix}")
                     if os.path.exists(candidate):
                         path = candidate
                         break

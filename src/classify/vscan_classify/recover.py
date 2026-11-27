@@ -139,6 +139,50 @@ def _open(path_or_handle: object, mode: str) -> tuple[object, bool]:
     return open(str(path_or_handle), mode, encoding="utf-8"), True
 
 
+_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+# A filename is not allowed to be as long as a locus_id can get, and the limit
+# is per path component, not per path: 255 bytes on ext4 and on Lustre.  The cap
+# leaves room for the longest suffix this module's files take.
+_MAX_STEM = 200
+
+
+def safe_stem(locus_id: str, taken: set[str] | None = None) -> str:
+    """A filesystem-safe stem for the per-locus files of one locus_id.
+
+    locus_id is `<sample_id>__<seq_id>__<start>_<end>`, and seq_id is whatever
+    the sequence was called in the input.  For a PacBio CCS read that is
+    `m64097e_210221_172213/3344643/ccs` -- WITH SLASHES -- so using a locus_id
+    directly as a filename asks the filesystem for a path three directories
+    deep that nobody created, and the open fails with ENOENT.  Every read set
+    in the five-species pilot is named this way, so this is the normal case for
+    the read arm, not an edge case.
+
+    The locus_id itself is never rewritten: it is the join key for every table
+    in the pipeline and the Python package re-derives it independently.  Only
+    the filename is sanitised, and index.tsv carries both, which is what lets
+    the consensus step find the file again.
+
+    Sanitising can map two different locus_ids onto one stem (a read called
+    `a/b` and a read called `a_b`), and truncation can do the same to two long
+    ones, so `taken` is updated with each stem handed out and a collision gets
+    a numeric suffix rather than silently overwriting another locus's copies.
+    """
+    stem = _UNSAFE.sub("_", locus_id).strip("._-") or "locus"
+    if len(stem) > _MAX_STEM:
+        stem = stem[:_MAX_STEM].rstrip("._-")
+    if taken is None:
+        return stem
+    candidate = stem
+    n = 1
+    while candidate in taken:
+        n += 1
+        suffix = f"__{n}"
+        candidate = stem[: _MAX_STEM - len(suffix)].rstrip("._-") + suffix
+    taken.add(candidate)
+    return candidate
+
+
 # --------------------------------------------------------------------------
 # finding the repeat unit
 # --------------------------------------------------------------------------
