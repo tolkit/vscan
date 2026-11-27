@@ -97,6 +97,7 @@ process BUILD_EVIDENCE {
         --taxid '${meta.taxid}' \\
         --assembly-accession '${meta.assembly_accession ?: ""}' \\
         --arm ${meta.arm} \\
+        --min-tandem-span-fraction ${params.min_tandem_span_fraction} \\
         --out ${prefix}.candidates.tsv
     """
 }

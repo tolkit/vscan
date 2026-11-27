@@ -411,6 +411,60 @@ class TestOutput(unittest.TestCase):
             self.assertEqual(n_rows, 1, "it is still reported in the table")
 
 
+class TestSpuriousPeriodsAreRefused(unittest.TestCase):
+    """A period the sequence itself contradicts must not become a genome.
+
+    The pilot's first run reported 39 closed circular genomes with
+    `closure_evidence=tandem_junction`, every one of which had
+    `identity_between_copies` between 0.28 and 0.34 -- chance, for DNA.  The
+    number was computed, written into the output table, and never acted on.
+    """
+
+    def namespace(self, directory, sequence, **over):
+        candidates = os.path.join(directory, "candidates.tsv")
+        with open(candidates, "w", encoding="utf-8") as handle:
+            handle.write("locus_id\tcircularity\ttandem_copies\n")
+            handle.write("L1\tconcatemer\t3\n")
+        fasta = os.path.join(directory, "candidates.fa")
+        with open(fasta, "w", encoding="utf-8") as handle:
+            handle.write(f">L1\n{sequence}\n")
+        args = dict(
+            recover_command="copies",
+            candidates=candidates,
+            candidate_fasta=fasta,
+            calls=None,
+            self_align=None,
+            out_dir=os.path.join(directory, "copies"),
+            min_copies=2,
+            min_unit_bp=300,
+            max_unit_bp=50000,
+        )
+        args.update(over)
+        return argparse.Namespace(**args)
+
+    def prepared(self, sequence, **over):
+        from vscan_classify import cli
+
+        with tempfile.TemporaryDirectory() as directory:
+            return cli._prepare_copies(self.namespace(directory, sequence, **over))
+
+    def test_random_sequence_yields_no_copies(self):
+        # No period exists, so whatever period is hinted, the copies cut on it
+        # agree at chance and the locus must be refused.
+        self.assertEqual(self.prepared(random_genome(12000, seed=5)), [])
+
+    def test_a_real_tandem_array_still_yields_copies(self):
+        genome = random_genome(1200, seed=11)
+        self.assertEqual(len(self.prepared(genome * 6)), 1)
+
+    def test_the_floor_can_be_lowered_explicitly(self):
+        # Below chance the check is off, which keeps the old behaviour
+        # available rather than making it unreachable.
+        self.assertEqual(
+            len(self.prepared(random_genome(12000, seed=5), min_copy_identity=0.0)), 1
+        )
+
+
 class TestPerLocusFilenames(unittest.TestCase):
     """A locus_id is a join key, not a filename.
 

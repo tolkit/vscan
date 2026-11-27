@@ -83,6 +83,7 @@ process RECOVER_GENOME {
         --calls ${calls} \\
         ${self_arg} \\
         --min-copies ${params.recover_min_copies} \\
+        --min-copy-identity ${params.recover_min_copy_identity} \\
         --min-unit-bp ${params.recover_min_unit_bp} \\
         --max-unit-bp ${params.recover_max_unit_bp} \\
         --out-dir copies \\

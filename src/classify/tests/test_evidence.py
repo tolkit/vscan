@@ -238,6 +238,38 @@ class TestCircularity(unittest.TestCase):
         self.assertIsNone(state)
         self.assertIsNone(copies)
 
+    def test_a_reverse_strand_self_alignment_is_not_a_concatemer(self):
+        # An inverted repeat, not a tandem one.  Head-to-tail orientation is
+        # the entire content of the rolling-circle claim, and a hairpin is the
+        # opposite arrangement.  The pilot's first run counted these: 62-80%
+        # of the non-trivial self-alignments in two of five species were
+        # reverse strand, which turned 7 concatemeric reads into 40 and fed 39
+        # fabricated "recovered genomes" whose copies agreed at 28-34%.
+        inverted = self.self_paf(0, 17300, 2700, 20000)
+        inverted.strand = "-"
+        state, _copies = circularity_state("read1", [inverted])
+        self.assertNotEqual(state, CIRC_CONCATEMER)
+
+    def test_a_local_repeat_is_not_a_concatemer(self):
+        # The real shape of the second false-positive class: a 694 bp
+        # alignment at a 511 bp offset inside a 13.5 kb read.  span/offset is
+        # 2.36 and that is arithmetically true of the 1.2 kb it covers, but a
+        # rolling-circle concatemer IS the molecule, so the array has to
+        # account for most of the read.
+        state, _copies = circularity_state(
+            "read1", [self.self_paf(0, 693, 511, 1204, length=13490)]
+        )
+        self.assertNotEqual(state, CIRC_CONCATEMER)
+
+    def test_an_array_spanning_the_read_is_still_a_concatemer(self):
+        # The guard above must not reject the real thing: same offset and
+        # unit, but the array now runs the length of the molecule.
+        state, copies = circularity_state(
+            "read1", [self.self_paf(0, 12979, 511, 13490, length=13490)]
+        )
+        self.assertEqual(state, CIRC_CONCATEMER)
+        self.assertGreater(copies, 7.0)
+
     def test_the_copy_threshold_is_respected(self):
         thresholds = Thresholds(min_tandem_copies=20.0)
         state, _copies = circularity_state(

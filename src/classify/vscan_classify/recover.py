@@ -51,6 +51,14 @@ DEFAULT_UNIT_SEARCH_WINDOW = 60
 #: would, far faster.
 UNIT_SCORE_SAMPLE = 4000
 
+#: Identity between tandem copies below which the period is rejected outright.
+#: Two unrelated DNA sequences agree at about 0.25, and at 0.28-0.35 once
+#: composition is skewed, which is what the pilot's 39 spurious genomes scored.
+#: A real tandem array in HiFi agrees near 1.0 and a diverged endogenous array
+#: still well above 0.8, so this floor sits in the empty space between the two
+#: and is deliberately generous rather than tuned.
+DEFAULT_MIN_COPY_IDENTITY = 0.7
+
 #: The conserved nonanucleotide at the origin of rolling-circle
 #: replication in geminiviruses and many other CRESS viruses.  Offered as
 #: a rotation point, never applied by default: nanovirus and circovirus
@@ -239,6 +247,13 @@ def unit_length_from_paf(
     A rolling-circle product aligns to itself at a constant offset of one
     unit length.  The longest such alignment gives the most reliable
     offset.
+
+    Same strand only, for the reason given at ``circularity_state``: a
+    reverse-strand self-alignment is an inverted repeat, and the offset
+    between its two arms is not a repeat period.  Splitting a read on such an
+    offset cuts it into pieces that are not copies of each other, and the
+    pilot's first run turned 38 of those into "recovered circular genomes"
+    whose copies agreed at 28-34% -- chance, for DNA.
     """
     from .evidence import parse_paf
 
@@ -246,6 +261,8 @@ def unit_length_from_paf(
     best_block = 0
     for record in parse_paf(paf_path):
         if record.query != locus_id or record.block_len < min_block:
+            continue
+        if record.strand != "+":
             continue
         same = record.target == locus_id or (
             (record.target.startswith(locus_id) or locus_id.startswith(record.target))
@@ -260,6 +277,90 @@ def unit_length_from_paf(
             best_block = record.block_len
             best_offset = offset
     return best_offset
+
+
+def best_tandem_alignments(
+    paf_path: object, min_block: int = 300
+) -> dict[str, tuple[int, tuple[int, int]]]:
+    """Per locus, the repeat period and the array span, in ONE pass.
+
+    `unit_length_from_paf` and `tandem_array_span` each read the whole PAF to
+    answer for one locus, which is quadratic over a sample: the pilot's
+    Verbena read arm has ~900 loci and a self-alignment PAF of tens of
+    thousands of records, and asking per locus made the recover step take
+    longer than the alignment that produced the file.  Callers that need this
+    for every locus should use this instead; the single-locus functions are
+    kept for the cases that genuinely want one.
+
+    Returns ``{locus_id: (offset, (array_start, array_end))}``.
+    """
+    from .evidence import parse_paf
+
+    best: dict[str, tuple[int, int, tuple[int, int]]] = {}
+    for record in parse_paf(paf_path):
+        if record.block_len < min_block or record.strand != "+":
+            continue
+        query = record.query
+        same = record.target == query or (
+            (record.target.startswith(query) or query.startswith(record.target))
+            and record.target_len == record.query_len
+        )
+        if not same:
+            continue
+        offset = abs(record.target_start - record.query_start)
+        if offset < min_block:
+            continue
+        previous = best.get(query)
+        if previous is None or record.block_len > previous[0]:
+            lo = min(record.query_start, record.target_start)
+            hi = min(max(record.query_end, record.target_end), record.query_len)
+            best[query] = (record.block_len, offset, (lo, hi))
+    return {query: (offset, span) for query, (_b, offset, span) in best.items()}
+
+
+def tandem_array_span(
+    locus_id: str, paf_path: object, min_block: int = 300
+) -> tuple[int, int] | None:
+    """Where in the candidate window the tandem array actually is.
+
+    The read-arm candidate window is the whole read by design -- a 20 kb flank
+    on a 20 kb read keeps all of it, because the classification evidence has
+    to stay inside the single molecule.  So the tandem array is usually only
+    part of the window, and anything measured over the window instead of over
+    the array is diluted by sequence that was never part of the repeat.
+
+    That matters most for ``identity_between_copies``: scored over a window
+    half of which is not the array, a perfect repeat reads as about 0.6, which
+    is indistinguishable from a bad period.  Scored over the array it reads
+    near 1.0 and the two cases separate cleanly.  The copies are cut from here
+    too, so none of them carries flanking host sequence.
+
+    Returns the span of the best same-strand alignment and its shifted mate,
+    or None when the PAF says nothing usable.
+    """
+    from .evidence import parse_paf
+
+    best: tuple[int, int] | None = None
+    best_block = 0
+    for record in parse_paf(paf_path):
+        if record.query != locus_id or record.block_len < min_block:
+            continue
+        if record.strand != "+":
+            continue
+        same = record.target == locus_id or (
+            (record.target.startswith(locus_id) or locus_id.startswith(record.target))
+            and record.target_len == record.query_len
+        )
+        if not same:
+            continue
+        if abs(record.target_start - record.query_start) < min_block:
+            continue
+        if record.block_len > best_block:
+            best_block = record.block_len
+            lo = min(record.query_start, record.target_start)
+            hi = max(record.query_end, record.target_end)
+            best = (lo, min(hi, record.query_len))
+    return best
 
 
 # --------------------------------------------------------------------------

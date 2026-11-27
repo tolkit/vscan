@@ -20,7 +20,11 @@ from typing import Sequence
 
 from . import __version__
 from .classify import DEFAULT_MIN_MARGIN, ClassifierConfig, classify_loci
-from .recover import CRESS_ORIGIN_MOTIF, DEFAULT_MIN_COPIES
+from .recover import (
+    CRESS_ORIGIN_MOTIF,
+    DEFAULT_MIN_COPIES,
+    DEFAULT_MIN_COPY_IDENTITY,
+)
 from .evidence import (
     DEFAULT_THRESHOLDS,
     EvidenceInputs,
@@ -240,6 +244,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     copies_parser.add_argument("--min-unit-bp", type=int, default=300)
     copies_parser.add_argument("--max-unit-bp", type=int, default=50000)
+    copies_parser.add_argument(
+        "--min-copy-identity",
+        type=float,
+        default=DEFAULT_MIN_COPY_IDENTITY,
+        help=(
+            "identity between tandem copies below which the period is "
+            f"rejected (default {DEFAULT_MIN_COPY_IDENTITY}); unrelated DNA "
+            "agrees at about 0.25, so a value below that disables the check"
+        ),
+    )
 
     consensus_parser = recover_sub.add_parser(
         "consensus",
@@ -284,6 +298,16 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--min-copies", type=int, default=DEFAULT_MIN_COPIES)
     run_parser.add_argument("--min-unit-bp", type=int, default=300)
     run_parser.add_argument("--max-unit-bp", type=int, default=50000)
+    run_parser.add_argument(
+        "--min-copy-identity",
+        type=float,
+        default=DEFAULT_MIN_COPY_IDENTITY,
+        help=(
+            "identity between tandem copies below which the period is "
+            f"rejected (default {DEFAULT_MIN_COPY_IDENTITY}); unrelated DNA "
+            "agrees at about 0.25, so a value below that disables the check"
+        ),
+    )
     run_parser.add_argument("--origin-motif")
 
     # --- truthset ---------------------------------------------------------
@@ -333,6 +357,16 @@ def _add_threshold_args(parser: argparse.ArgumentParser) -> None:
     )
     group.add_argument("--min-flank-bp", type=int, default=DEFAULT_THRESHOLDS.min_flank_bp)
     group.add_argument("--min-tandem-copies", type=float, default=DEFAULT_THRESHOLDS.min_tandem_copies)
+    group.add_argument(
+        "--min-tandem-span-fraction",
+        type=float,
+        default=DEFAULT_THRESHOLDS.min_tandem_span_fraction,
+        help=(
+            "fraction of the read the tandem array must cover before the read "
+            "counts as concatemeric; a rolling-circle concatemer is the whole "
+            "molecule, and without this a local repeat reports tandem copies"
+        ),
+    )
     group.add_argument("--coverage-tolerance", type=float, default=DEFAULT_THRESHOLDS.coverage_tolerance)
     group.add_argument("--min-orf-coverage", type=float, default=DEFAULT_THRESHOLDS.min_orf_coverage)
     group.add_argument("--heavy-5mc", type=float, default=DEFAULT_THRESHOLDS.heavy_5mc)
@@ -343,6 +377,7 @@ def _thresholds_from(args: argparse.Namespace) -> Thresholds:
     return Thresholds(
         min_flank_bp=args.min_flank_bp,
         min_tandem_copies=args.min_tandem_copies,
+        min_tandem_span_fraction=args.min_tandem_span_fraction,
         coverage_tolerance=args.coverage_tolerance,
         min_orf_coverage=args.min_orf_coverage,
         heavy_5mc=args.heavy_5mc,
@@ -564,13 +599,15 @@ def _prepare_copies(args: argparse.Namespace) -> list[tuple[dict[str, str], obje
         copies_from_self_overlap,
         eligible_loci,
         read_fasta,
+        best_tandem_alignments,
         refine_unit_length,
         split_into_copies,
-        unit_length_from_paf,
     )
 
     selected = eligible_loci(args.candidates, args.calls)
     sequences = {name: seq for name, seq in read_fasta(args.candidate_fasta)}
+    # One pass over the PAF for the whole sample, not one per locus.
+    tandem = best_tandem_alignments(args.self_align) if args.self_align else {}
 
     prepared: list[tuple[dict[str, str], object]] = []
     skipped: list[str] = []
@@ -581,8 +618,10 @@ def _prepare_copies(args: argparse.Namespace) -> list[tuple[dict[str, str], obje
             continue
 
         hint = None
-        if args.self_align:
-            hint = unit_length_from_paf(locus_id, args.self_align)
+        span = None
+        found = tandem.get(locus_id)
+        if found is not None:
+            hint, span = found
         if hint is None:
             # Fall back to the tandem copy count already measured.
             tandem = (row.get("tandem_copies") or "").strip()
@@ -597,7 +636,16 @@ def _prepare_copies(args: argparse.Namespace) -> list[tuple[dict[str, str], obje
             skipped.append(f"{locus_id}: no repeat period available")
             continue
 
-        unit_length, identity = refine_unit_length(sequence, hint)
+        # Everything from here on is measured on the array, not on the window
+        # that contains it; see tandem_array_span().  Without a PAF there is
+        # no span to narrow to and the whole window is used, as before.
+        array = sequence
+        if span is not None:
+            lo, hi = span
+            if hi - lo >= hint:
+                array = sequence[lo:hi]
+
+        unit_length, identity = refine_unit_length(array, hint)
         if not (args.min_unit_bp <= unit_length <= args.max_unit_bp):
             skipped.append(
                 f"{locus_id}: unit length {unit_length} outside "
@@ -605,11 +653,28 @@ def _prepare_copies(args: argparse.Namespace) -> list[tuple[dict[str, str], obje
             )
             continue
 
+        # refine_unit_length already measured whether the sequence matches
+        # itself at this period, and that measurement is the one thing that
+        # can contradict the rest: copies agreeing at chance level (0.25-0.35
+        # for DNA) mean the period is not a period, whatever the alignment
+        # said.  Splitting on it produces "copies" that are unrelated
+        # sequence, a consensus that is a majority over noise, and a genome
+        # reported as closed on a tandem junction that was never observed.
+        # The pilot's first run emitted 39 of those.  A real tandem array in
+        # HiFi agrees far above this floor, so it costs nothing to refuse.
+        min_identity = getattr(args, "min_copy_identity", DEFAULT_MIN_COPY_IDENTITY)
+        if identity < min_identity:
+            skipped.append(
+                f"{locus_id}: copies agree at {identity:.2f} at a period of "
+                f"{unit_length} bp, below {min_identity:.2f} — not a repeat period"
+            )
+            continue
+
         if (row.get("circularity") or "").strip() == "concatemer":
-            copies = split_into_copies(sequence, unit_length, locus_id)
+            copies = split_into_copies(array, unit_length, locus_id)
         else:
             copies = copies_from_self_overlap(
-                sequence, max(0, len(sequence) - unit_length), locus_id
+                array, max(0, len(array) - unit_length), locus_id
             )
 
         if copies.n_copies < args.min_copies:

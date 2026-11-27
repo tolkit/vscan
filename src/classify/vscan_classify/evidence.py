@@ -93,6 +93,13 @@ class Thresholds:
     min_self_align_bp: int = 300
     #: How much two candidate unit lengths may differ and still be one unit.
     unit_length_tolerance: float = 0.1
+    #: Fraction of the read the tandem array must account for before the read
+    #: counts as concatemeric.  A rolling-circle concatemer IS the molecule:
+    #: the array runs end to end, give or take the partial copies at the two
+    #: ends.  Without this, a 694 bp local repeat at a 511 bp offset inside a
+    #: 13.5 kb read reports "2.36 tandem copies" -- arithmetically true of the
+    #: 1.2 kb it covers, and no evidence at all about the read it came from.
+    min_tandem_span_fraction: float = 0.5
 
     # --- coverage ---------------------------------------------------------
     #: Coverage within this fraction of 1x or 0.5x of the host median counts
@@ -525,6 +532,19 @@ def circularity_state(
     span divided by that offset.  A read that merely closes on itself —
     its suffix matching its prefix — is circular without being
     concatemeric.
+
+    Two things that look like this and are not, both of which the pilot's
+    first real-data run produced in quantity:
+
+    * **A reverse-strand self-alignment is an inverted repeat, not a tandem
+      one.**  Head-to-tail orientation is the whole content of the
+      rolling-circle claim — a hairpin is the opposite arrangement, and it
+      belongs to the inverted-repeat channel.  On the five-species pilot
+      62-80% of the non-trivial self-alignments in two species were reverse
+      strand, and counting them turned 7 concatemeric reads into 40.
+    * **A local repeat is not a concatemer.**  ``span / offset`` counts copies
+      inside the aligned block, which says nothing about the rest of the
+      molecule, so the array also has to account for most of the read.
     """
     # A self-alignment is the sequence against itself.  Some pipelines align
     # it to a renamed copy (``<name>__copy``) rather than to the identical
@@ -550,9 +570,14 @@ def circularity_state(
     length = read_len or max(aln.query_len for aln in self_alignments)
     best_copies = 0.0
     best_offset = 0
+    best_span = 0
     closes = False
 
     for aln in self_alignments:
+        # Same strand only: see the docstring.  An inverted repeat tells us
+        # about a hairpin, not about a circle.
+        if aln.strand != "+":
+            continue
         offset = abs(aln.target_start - aln.query_start)
         # The trivial self-diagonal: the read aligned to itself end to end.
         if offset == 0 and aln.block_len >= 0.95 * length:
@@ -570,6 +595,7 @@ def circularity_state(
         if copies > best_copies:
             best_copies = copies
             best_offset = offset
+            best_span = span
         # Suffix matching prefix: the molecule closes on itself.
         if (
             aln.query_end >= length - thresholds.max_flank_gap_bp
@@ -577,7 +603,8 @@ def circularity_state(
         ):
             closes = True
 
-    if best_copies >= thresholds.min_tandem_copies and best_offset:
+    spans_the_read = length <= 0 or best_span >= thresholds.min_tandem_span_fraction * length
+    if best_copies >= thresholds.min_tandem_copies and best_offset and spans_the_read:
         return CIRC_CONCATEMER, round(best_copies, 2)
     if closes:
         return CIRC_CIRCULAR, round(best_copies, 2) if best_copies else None
