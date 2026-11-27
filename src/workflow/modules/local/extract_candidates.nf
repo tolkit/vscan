@@ -38,13 +38,14 @@ process EXTRACT_CANDIDATES {
     time   { 2.h * task.attempt }
 
     input:
-    tuple val(meta), path(proteins), path(screen_fasta), path(hits), path(profile_classes)
+    tuple val(meta), path(proteins), path(screen_fasta), path(hits), path(profile_classes), path(decoys)
 
     output:
-    tuple val(meta), path("${meta.id}.loci.bed"),      emit: bed
-    tuple val(meta), path("${meta.id}.flanks.bed"),    emit: flanks_bed
-    tuple val(meta), path("${meta.id}.loci.tsv"),      emit: table
-    tuple val(meta), path("${meta.id}.candidates.fa"), emit: fasta
+    tuple val(meta), path("${meta.id}.loci.bed"),          emit: bed
+    tuple val(meta), path("${meta.id}.flanks.bed"),        emit: flanks_bed
+    tuple val(meta), path("${meta.id}.loci.tsv"),          emit: table
+    tuple val(meta), path("${meta.id}.candidates.fa"),     emit: fasta
+    tuple val(meta), path("${meta.id}.loci_rejected.tsv"), emit: rejected
 
     script:
     def prefix = meta.id
@@ -71,9 +72,12 @@ process EXTRACT_CANDIDATES {
         --assembly-accession '${meta.accession}' \\
         --arm ${meta.arm} \\
         --flank ${params.flank_bp} \\
+        --decoys ${decoys} \\
+        --min-margin ${params.min_margin} \\
         --out-bed ${prefix}.loci.bed \\
         --out-flanks ${prefix}.flanks.bed \\
-        --out-table ${prefix}.loci.tsv
+        --out-table ${prefix}.loci.tsv \\
+        --out-rejected ${prefix}.loci_rejected.tsv
 
     # seqkit names a BED subsequence after its coordinates, not after the BED
     # name column, so the records are renamed to the locus_id afterwards: every

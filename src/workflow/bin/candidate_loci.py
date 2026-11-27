@@ -352,6 +352,32 @@ def read_hits(path, coords):
             }
 
 
+def read_decoy_best(path):
+    """Best full-sequence decoy bit score per ORF.
+
+    Full-sequence rather than per-domain, to match what vscan_classify's
+    evidence builder compares a locus against.  The two gates must not
+    disagree: this one runs first and decides what gets paid for, so it has to
+    be the more permissive of the pair.
+    """
+    best = {}
+    with open(path) as handle:
+        for line in handle:
+            if line.startswith("#") or not line.strip():
+                continue
+            fields = line.split()
+            if len(fields) < 22:
+                continue
+            try:
+                score = float(fields[7])
+            except ValueError:
+                continue
+            orf = fields[0]
+            if score > best.get(orf, 0.0):
+                best[orf] = score
+    return best
+
+
 def merge_hits(hits):
     """Merge overlapping hits on the same sequence into one locus each.
 
@@ -379,11 +405,28 @@ def merge_hits(hits):
                 current["bitscore"] = hit["bitscore"]
                 current["evalue"] = hit["evalue"]
                 current["strand"] = hit["strand"]
+                # `orf` has to follow `bitscore`: the decoy margin is measured
+                # on the ORF carrying the locus's best hit, and leaving this
+                # pointing at the first hit of the merge group would compare
+                # one ORF's hallmark against another ORF's decoys.
+                current["orf"] = hit["orf"]
         if current is not None:
             loci.append(current)
     loci.sort(key=lambda locus: (locus["seq_id"], locus["hit_start"]))
     return loci
 
+
+REJECTED_COLUMNS = (
+    "seq_id",
+    "hit_start",
+    "hit_end",
+    "strand",
+    "orf",
+    "profile_id",
+    "profile_bitscore",
+    "decoy_bitscore",
+    "margin",
+)
 
 LOCUS_TABLE_COLUMNS = (
     "locus_id",
@@ -410,6 +453,33 @@ def run_loci(args):
     lengths = read_lengths(args.lengths)
     classes = read_profile_classes(args.profile_classes)
     loci = merge_hits(read_hits(args.hits, coords))
+
+    # The specificity gate, applied here and not only in the classifier.
+    #
+    # Every structural channel downstream runs per locus: flank mapping,
+    # all-vs-all self-alignment, per-base coverage.  On the five-species pilot
+    # each sample produced 1115-5702 loci of which 3-216 cleared the margin, so
+    # 94-99.8% of that work was spent on loci that could not survive.  Paying
+    # for minimap2 -P --dual=yes over 44-282 Mbp of such sequence is what made
+    # SELF_ALIGN exceed a four-hour wall clock on three read samples.
+    #
+    # The classifier still recomputes the margin and stays the authority on it.
+    # This filter is deliberately the more permissive of the two -- it compares
+    # against the best decoy on the locus's own ORF, where the classifier
+    # compares against any ORF overlapping the hallmark span -- so it cannot
+    # drop a locus the classifier would have kept.
+    #
+    # Rejected loci are written out rather than dropped silently: an empty
+    # result and a gated-away result are different findings.
+    rejected = []
+    if args.decoys:
+        decoy_best = read_decoy_best(args.decoys)
+        kept = []
+        for locus in loci:
+            locus["decoy_bitscore"] = decoy_best.get(locus["orf"], 0.0)
+            locus["margin"] = locus["bitscore"] - locus["decoy_bitscore"]
+            (kept if locus["margin"] >= args.min_margin else rejected).append(locus)
+        loci = kept
 
     seen = set()
     rows = []
@@ -486,8 +556,34 @@ def run_loci(args):
             for record in flanks:
                 handle.write("\t".join(str(field) for field in record) + "\n")
 
+    if args.out_rejected:
+        with open(args.out_rejected, "w") as handle:
+            handle.write("\t".join(REJECTED_COLUMNS) + "\n")
+            for locus in rejected:
+                handle.write(
+                    "\t".join(
+                        (
+                            locus["seq_id"],
+                            str(locus["hit_start"]),
+                            str(locus["hit_end"]),
+                            locus["strand"],
+                            locus["orf"],
+                            locus["profile_id"],
+                            f"{locus['bitscore']:.1f}",
+                            f"{locus['decoy_bitscore']:.1f}",
+                            f"{locus['margin']:.1f}",
+                        )
+                    )
+                    + "\n"
+                )
+
     print(
-        f"candidate_loci.py: {len(rows)} candidate loci from {args.hits}",
+        f"candidate_loci.py: {len(rows)} candidate loci from {args.hits}"
+        + (
+            f"; {len(rejected)} rejected below margin {args.min_margin:g}"
+            if args.decoys
+            else "; no decoy library given, margin gate NOT applied"
+        ),
         file=sys.stderr,
     )
 
@@ -569,6 +665,21 @@ def main(argv=None):
     loci.add_argument("--assembly-accession", default="")
     loci.add_argument("--arm", default="", choices=["", "assembly", "read"])
     loci.add_argument("--flank", type=int, default=20000)
+    loci.add_argument(
+        "--decoys",
+        default=None,
+        help="hmmsearch --domtblout against the decoy library; without it the "
+        "margin gate is not applied and every hallmark hit becomes a locus",
+    )
+    loci.add_argument(
+        "--min-margin",
+        type=float,
+        default=10.0,
+        help="minimum bit-score margin over the best decoy on the same ORF",
+    )
+    loci.add_argument(
+        "--out-rejected", default=None, help="TSV of loci dropped by the margin gate"
+    )
     loci.add_argument("--out-bed", required=True)
     loci.add_argument("--out-flanks", default=None)
     loci.add_argument("--out-table", required=True)

@@ -25,8 +25,16 @@ process SELF_ALIGN {
 
     publishDir "${params.outdir}/${meta.id}/circularity", mode: params.publish_mode
 
-    // Resources: ESTIMATE.  Both query and target are the candidate set only
-    // (megabases at most), so this is the cheapest of the alignment steps.
+    // Resources: ESTIMATE, and the estimate depends on the margin gate.
+    //
+    // Query and target are both the candidate set, and `-P --dual=yes -N 50`
+    // keeps every secondary alignment, so cost grows with the square of that
+    // set.  This is only the cheapest alignment step while the gate upstream
+    // in EXTRACT_CANDIDATES keeps the set small.  Before the gate moved there,
+    // candidates ran to 44-282 Mbp per sample and three read samples were
+    // killed by TERM_RUNLIMIT at four hours.  If that returns, look first at
+    // how many loci cleared the margin, not at this time directive.
+    //
     // 4 threads, 8 GB; expect peak_rss well under that in the trace.
     cpus   4
     memory { 8.GB * task.attempt }

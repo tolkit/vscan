@@ -48,11 +48,18 @@ workflow SCREEN {
     HMMSEARCH_DECOYS(TRANSLATE.out.proteins, ch_decoys)
 
     // ------------------------------------------------------ candidate loci
+    // The decoy table is joined in here, not just at BUILD_EVIDENCE, so the
+    // specificity gate runs BEFORE the expensive structural channels.  Every
+    // one of those runs per locus, and on the five-species pilot 94-99.8% of
+    // loci could not clear the margin: SELF_ALIGN was doing all-vs-all
+    // minimap2 over tens to hundreds of megabases of sequence that was going
+    // to be rejected, and blew a four-hour wall clock doing it.
     EXTRACT_CANDIDATES(
         TRANSLATE.out.proteins
             .join(TRANSLATE.out.fasta)
             .join(HMMSEARCH_PROFILES.out.hits)
             .join(HMMSEARCH_PROFILES.out.classes)
+            .join(HMMSEARCH_DECOYS.out.decoys)
     )
 
     ch_candidates = EXTRACT_CANDIDATES.out.fasta
