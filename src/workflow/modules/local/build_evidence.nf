@@ -40,6 +40,7 @@ process BUILD_EVIDENCE {
     tuple val(meta),
           path(hits),
           path(loci),
+          path(proteins),
           path(classes,     stageAs: 'in_classes/*'),
           path(decoys,      stageAs: 'in_decoys/*'),
           path(flanks,      stageAs: 'in_flanks/*'),
@@ -88,6 +89,7 @@ process BUILD_EVIDENCE {
     python3 -m vscan_classify.cli evidence \\
         --hits ${hits} \\
         --loci ${loci} \\
+        --orf-faa ${proteins} \\
         ${optional_args} \\
         ${median_arg} \\
         --sample-id ${meta.id} \\

@@ -1166,8 +1166,10 @@ def build_candidates_from_loci(
                 round(fraction, 4) if fraction is not None else None
             )
 
-        # The competing decoy hit: the best one on any ORF inside this window.
-        decoy = _best_decoy_in_window(window, decoy_hits, locations)
+        # The competing decoy hit: the best one on the ORF that carries the
+        # hallmark, NOT the best one anywhere in the padded window.  See the
+        # helper's docstring for what the window comparison did to the pilot.
+        decoy = _best_decoy_on_hallmark_orf(window, decoy_hits, locations)
 
         locus = Locus(
             locus_id=window.locus_id,
@@ -1195,25 +1197,77 @@ def build_candidates_from_loci(
     return loci
 
 
-def _best_decoy_in_window(
+def _best_decoy_on_hallmark_orf(
     window: CandidateWindow,
     decoy_hits: dict[str, DomainHit],
     locations: dict[str, OrfLocation],
 ) -> DomainHit | None:
-    """The strongest decoy hit on any ORF that falls inside this window."""
+    """The strongest decoy hit on the ORF carrying the hallmark hit.
+
+    Deliberately NOT the best decoy anywhere in the locus window.  The window
+    is the hallmark hit padded by the workflow's ``flank_bp`` -- 20 kb each
+    side by default -- and in a plant genome that padding almost always covers
+    a Ty3/gypsy reverse transcriptase.  Worse, for a pararetrovirus the RT
+    inside the window is the virus's OWN reverse transcriptase, which is a
+    model shared with the decoy library and therefore scores as a decoy.
+
+    Measured on the five-species pilot, the window comparison rejected 91-100%
+    of the caulimovirid coat-domain calls while keeping host B-family DNA
+    polymerase, which sits in retroelement-poor gene space.  The gate
+    inverted: it preferentially kept host genes and discarded real viruses.
+
+    The module contract -- see the ``--hits``/``--decoys`` note at the top of
+    this file -- is the best decoy hit "on that same ORF".  ``loci.tsv`` does
+    not carry the ORF id, but it does carry the hallmark hit's span, so a
+    decoy hit on an ORF overlapping that span is the comparison the margin is
+    meant to be.
+
+    Without ORF coordinates nothing can be attributed to a single ORF, so the
+    window is used instead; `describe_missing_orf_locations` is the warning
+    the caller prints for that case.  It over-rejects, which is the failure
+    mode being fixed here, but under-rejecting would quietly remove the
+    specificity gate altogether, and a gate that passes everything is worse
+    than one that passes nothing.
+    """
+    lo, hi = window.hit_start, window.hit_end
+    if lo is None or hi is None:
+        lo, hi = window.start, window.end
+    if lo is None or hi is None:
+        return None
+    if hi < lo:
+        lo, hi = hi, lo
+
     best: DomainHit | None = None
     for orf_id, hit in decoy_hits.items():
         location = locations.get(orf_id)
         if location is None:
-            # No coordinates: fall back to the parent sequence name, which is
-            # the most that can be said without an ORF map.
+            # No coordinates: the parent sequence name is the most that can be
+            # said, which on a whole chromosome is far too much.  Hence the
+            # warning.
             if _parent_seq_id(orf_id) != window.seq_id:
                 continue
-        elif not window.overlaps(location.seq_id, location.start, location.end):
+        elif (
+            location.seq_id != window.seq_id
+            or location.end < lo
+            or location.start > hi
+        ):
             continue
         if best is None or hit.full_bitscore > best.full_bitscore:
             best = hit
     return best
+
+
+def describe_missing_orf_locations() -> str:
+    """Warning for a decoy comparison run without ORF coordinates."""
+    return (
+        "--decoys was given without --orf-faa or --orf-map, so no decoy hit "
+        "can be tied to the ORF that carries the hallmark.\n"
+        "The margin then falls back to the best decoy anywhere on the whole "
+        "parent sequence, and on a plant chromosome that is always a strong\n"
+        "Ty3/gypsy reverse transcriptase: every candidate is rejected.  "
+        "Measured on the pilot, this leaves 0 candidates in all five species.\n"
+        "Pass --orf-faa with the prodigal protein FASTA."
+    )
 
 
 def read_library_spec_rows(path_or_handle: object) -> list[dict[str, str]]:

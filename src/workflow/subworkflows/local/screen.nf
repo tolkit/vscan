@@ -122,6 +122,14 @@ workflow SCREEN {
     // every per-locus table downstream is keyed on the ids it hands out, so a
     // sample without it has nothing to join on and must not reach the process.
     ch_evidence = ch_evidence.join(EXTRACT_CANDIDATES.out.table)
+    // ORF coordinates, also joined rather than optional.  The decoy margin is
+    // the hallmark's score minus the best decoy ON THE SAME ORF, so without
+    // positions no decoy hit can be attributed to one ORF and the comparison
+    // degrades to the best decoy anywhere on the parent sequence.  On a plant
+    // chromosome that is always a strong Ty3/gypsy RT, which rejects every
+    // candidate: the pilot measured 0 survivors in all five species before
+    // this was wired through.
+    ch_evidence = ch_evidence.join(TRANSLATE.out.proteins)
     ch_evidence = add_optional(ch_evidence, HMMSEARCH_PROFILES.out.classes, no_file)
     ch_evidence = add_optional(ch_evidence, HMMSEARCH_DECOYS.out.decoys,   no_file)
     ch_evidence = add_optional(ch_evidence, MAP_TO_HOST.out.paf,           no_file)

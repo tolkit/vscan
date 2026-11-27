@@ -544,6 +544,54 @@ class TestLociTablePath(unittest.TestCase):
             "a window aligning to where it came from is not evidence of integration",
         )
 
+    def orf_map(self, *rows):
+        out = "orf_id\tseq_id\tstart\tend\n"
+        for orf_id, start, end in rows:
+            out += f"{orf_id}\tctg1\t{start}\t{end}\n"
+        return out
+
+    def decoy_tbl(self, *rows):
+        head = (
+            "# target name accession tlen query name accession qlen E-value "
+            "score bias # of c-Evalue i-Evalue score bias from to from to "
+            "from to acc description\n"
+        )
+        body = "".join(
+            f"{orf_id} - 620 gypsy_rt PF00078 240 1e-50 {score} 0.1 1 1 "
+            f"1e-54 1e-50 {score} 0.1 3 238 41 279 38 282 0.95 -\n"
+            for orf_id, score in rows
+        )
+        return head + body
+
+    def test_a_decoy_elsewhere_in_the_window_is_not_the_competing_hit(self):
+        # The window is 7000-12000; the hallmark hit is 8000-11000.  A strong
+        # decoy on an ORF at 7100-7400 sits inside the flank but is not the
+        # ORF that produced the hallmark.  A plant genome puts a Ty3/gypsy RT
+        # there almost always, and for a pararetrovirus it is the virus's own
+        # RT scoring through a shared model.  Counting it rejected 91-100% of
+        # the caulimovirid coat calls on the five-species pilot while keeping
+        # host B-family polymerase: the gate inverted.
+        loci = self.build(
+            decoys=io.StringIO(self.decoy_tbl(("ctg1_9", 200.0))),
+            orf_map=io.StringIO(self.orf_map(("ctg1_9", 7100, 7400))),
+        )
+        self.assertIsNone(
+            loci[0].decoy_bitscore,
+            "a decoy inside the flank but off the hallmark ORF is not the "
+            "comparison the margin is meant to be",
+        )
+
+    def test_a_decoy_on_the_hallmark_orf_is_the_competing_hit(self):
+        loci = self.build(
+            decoys=io.StringIO(self.decoy_tbl(("ctg1_10", 180.0))),
+            orf_map=io.StringIO(self.orf_map(("ctg1_10", 8500, 9000))),
+        )
+        self.assertAlmostEqual(
+            loci[0].decoy_bitscore,
+            180.0,
+            msg="a decoy on the ORF carrying the hallmark must still count",
+        )
+
     def test_a_second_insertion_on_the_same_contig_still_counts(self):
         # Same contig, far from the source window: a real independent locus.
         elsewhere = self.window_paf(0, 1001, "ctg1", 2000000, 2001001) + self.window_paf(

@@ -27,6 +27,7 @@ from .evidence import (
     Thresholds,
     build_candidates,
     build_candidates_from_loci,
+    describe_missing_orf_locations,
     describe_overlap,
     library_overlap,
     load_library_spec,
@@ -373,6 +374,13 @@ def cmd_evidence(args: argparse.Namespace) -> int:
             print(f"\nWARNING: {message}\n", file=sys.stderr)
             if args.fail_on_shared_models:
                 return 2
+
+    # A decoy library with no ORF coordinates cannot be compared per ORF, and
+    # the fallback rejects every candidate.  That is silent without this.
+    if args.decoys and not (args.orf_faa or args.orf_map):
+        print(
+            f"\nWARNING: {describe_missing_orf_locations()}\n", file=sys.stderr
+        )
 
     inputs = EvidenceInputs(
         hits=args.hits,
