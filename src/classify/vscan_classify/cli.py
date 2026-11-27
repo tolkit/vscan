@@ -606,8 +606,10 @@ def _prepare_copies(args: argparse.Namespace) -> list[tuple[dict[str, str], obje
 
     selected = eligible_loci(args.candidates, args.calls)
     sequences = {name: seq for name, seq in read_fasta(args.candidate_fasta)}
-    # One pass over the PAF for the whole sample, not one per locus.
-    tandem = best_tandem_alignments(args.self_align) if args.self_align else {}
+    # One pass over the PAF for the whole sample, not one per locus.  Not
+    # named `tandem`: the fallback below binds that to a string inside the
+    # loop, which shadowed this dict from the second locus onwards.
+    arrays = best_tandem_alignments(args.self_align) if args.self_align else {}
 
     prepared: list[tuple[dict[str, str], object]] = []
     skipped: list[str] = []
@@ -619,7 +621,7 @@ def _prepare_copies(args: argparse.Namespace) -> list[tuple[dict[str, str], obje
 
         hint = None
         span = None
-        found = tandem.get(locus_id)
+        found = arrays.get(locus_id)
         if found is not None:
             hint, span = found
         if hint is None:

@@ -420,14 +420,18 @@ class TestSpuriousPeriodsAreRefused(unittest.TestCase):
     number was computed, written into the output table, and never acted on.
     """
 
-    def namespace(self, directory, sequence, **over):
+    def namespace(self, directory, sequence, extra_loci=0, **over):
         candidates = os.path.join(directory, "candidates.tsv")
         with open(candidates, "w", encoding="utf-8") as handle:
             handle.write("locus_id\tcircularity\ttandem_copies\n")
             handle.write("L1\tconcatemer\t3\n")
+            for i in range(extra_loci):
+                handle.write(f"L{i + 2}\tconcatemer\t3\n")
         fasta = os.path.join(directory, "candidates.fa")
         with open(fasta, "w", encoding="utf-8") as handle:
             handle.write(f">L1\n{sequence}\n")
+            for i in range(extra_loci):
+                handle.write(f">L{i + 2}\n{sequence}\n")
         args = dict(
             recover_command="copies",
             candidates=candidates,
@@ -456,6 +460,14 @@ class TestSpuriousPeriodsAreRefused(unittest.TestCase):
     def test_a_real_tandem_array_still_yields_copies(self):
         genome = random_genome(1200, seed=11)
         self.assertEqual(len(self.prepared(genome * 6)), 1)
+
+    def test_more_than_one_locus_takes_the_fallback_period(self):
+        # Regression: with no self-alignment every locus falls back to the
+        # tandem_copies column, and the name that fallback binds collided with
+        # the per-sample lookup table, so the SECOND locus raised
+        # AttributeError.  One locus per test hid it.
+        genome = random_genome(1200, seed=11)
+        self.assertEqual(len(self.prepared(genome * 6, extra_loci=2)), 3)
 
     def test_the_floor_can_be_lowered_explicitly(self):
         # Below chance the check is off, which keeps the old behaviour
