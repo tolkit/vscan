@@ -149,6 +149,79 @@ class TestStructure(unittest.TestCase):
         self.assertEqual(circular.state, STRUCTURE_FREE)
         self.assertLess(circular.confidence, concatemer.confidence)
 
+    def test_a_measured_absence_of_flanks_leaves_the_free_call_standing(self):
+        # The flank channel is only decisive against a free call when it found
+        # a junction.  Having looked and found none is what a free molecule
+        # should look like.
+        verdict = resolve_structure(
+            Evidence(circularity=CIRC_CIRCULAR, host_flank=FLANK_NONE)
+        )
+        self.assertEqual(verdict.state, STRUCTURE_FREE)
+        self.assertIn("host_flank", verdict.channels)
+        self.assertFalse(verdict.conflicts)
+
+    def test_an_unmeasured_flank_channel_leaves_the_free_call_standing(self):
+        verdict = resolve_structure(Evidence(circularity=CIRC_CIRCULAR))
+        self.assertEqual(verdict.state, STRUCTURE_FREE)
+        self.assertNotIn("host_flank", verdict.channels)
+
+    def test_one_flank_blocks_a_free_call(self):
+        # A free molecule has no host junction at all, so one junction is
+        # enough to refuse `episomal` -- while still not being enough to claim
+        # integration, which needs both flanks.  The two channels contradict
+        # each other and neither wins.
+        for circ in (CIRC_CIRCULAR, CIRC_CONCATEMER):
+            with self.subTest(circularity=circ):
+                evidence = Evidence(
+                    circularity=circ,
+                    tandem_copies=1.77,
+                    host_flank=FLANK_ONE,
+                    host_flank_bp_left=3466,
+                )
+                verdict = resolve_structure(evidence)
+                self.assertEqual(verdict.state, STRUCTURE_UNRESOLVED)
+                self.assertEqual(verdict.confidence, 0.0)
+                self.assertTrue(verdict.conflicts)
+                self.assertIn("structural channels disagree", verdict.conflicts[0])
+                # Both channels are reported: the disagreement is the finding.
+                self.assertIn("host_flank", verdict.channels)
+                self.assertIn("circularity", verdict.channels)
+
+    def test_one_flank_with_a_circular_read_is_labelled_unresolved(self):
+        # End to end, because the label is what the report carries.
+        evidence = Evidence(
+            circularity=CIRC_CIRCULAR,
+            host_flank=FLANK_ONE,
+            host_flank_bp_left=3466,
+            coverage_state=COV_DECOUPLED,
+            coverage_ratio=18.0,
+            orf_integrity=ORF_INTACT,
+        )
+        result = classify_locus(locus(evidence))
+        self.assertEqual(result.label, LABEL_UNRESOLVED)
+        self.assertEqual(result.structure.state, STRUCTURE_UNRESOLVED)
+        self.assertEqual(result.activity.state, ACTIVITY_UNRESOLVED)
+        self.assertEqual(result.confidence, 0.0)
+        # Not the "no structural evidence" path: we had structural evidence
+        # and it disagreed with itself.
+        joined = " ".join(result.reasons)
+        self.assertNotIn("no structural evidence", joined)
+        self.assertIn("a free molecule has no host junction", joined)
+
+    def test_both_flanks_with_a_circular_read_is_still_integrated(self):
+        # The reactivatable case must not be caught by the new block: with
+        # both flanks, integration is shown and the circle is the bonus.
+        verdict = resolve_structure(
+            Evidence(
+                host_flank=FLANK_BOTH,
+                host_flank_bp_left=3100,
+                host_flank_bp_right=2800,
+                circularity=CIRC_CONCATEMER,
+            )
+        )
+        self.assertEqual(verdict.state, STRUCTURE_INTEGRATED)
+        self.assertGreaterEqual(verdict.confidence, 0.95)
+
     def test_coverage_agreeing_raises_confidence_and_disagreeing_lowers_it(self):
         bare = resolve_structure(Evidence(host_flank=FLANK_BOTH))
         agreeing = resolve_structure(

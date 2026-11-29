@@ -12,6 +12,14 @@ HiFi molecule: a read carrying host sequence on both flanks shows
 integration at that locus in that individual, and a read carrying
 head-to-tail tandem copies of one unit shows rolling-circle replication.
 
+The two channels are weighed asymmetrically, which is deliberate.  Host
+sequence on *both* sides is required to claim integration, because one
+junction could be a chimeric read or the end of the molecule.  But a
+single junction is still a junction, and a free molecule has none, so
+one host flank is enough to *block* a free call: the locus comes back
+``unresolved`` rather than ``episomal``.  Claiming a molecule is free
+while looking at evidence that it is not is the worse error of the two.
+
 Coverage ratio, 5mC, ORF integrity, inverted repeats, presence/absence
 and small-RNA profile are *corroboration*.  They move the confidence and
 they are reported, but they can never settle structure.  A locus with no
@@ -45,6 +53,7 @@ from .schema import (
     COV_DECOUPLED,
     COV_HOST_LIKE,
     FLANK_BOTH,
+    FLANK_ONE,
     IR_ABSENT,
     IR_PRESENT,
     LABEL_EPISOMAL,
@@ -185,6 +194,12 @@ def resolve_structure(
 
     integration_shown = flank == FLANK_BOTH
     free_molecule_shown = circ in (CIRC_CONCATEMER, CIRC_CIRCULAR)
+    # A single host-virus junction is not enough to CLAIM integration -- one
+    # side could be a chimeric read or the end of the molecule -- but it is
+    # still a junction, and a genuinely free molecule has none.  So it blocks
+    # the free call without licensing the integrated one.  Asymmetric on
+    # purpose: `integration_shown` stays `both_flanks`.
+    junction_shown = flank == FLANK_ONE
 
     reasons: list[str] = []
     channels: list[str] = []
@@ -203,6 +218,28 @@ def resolve_structure(
                 f"(measured: {', '.join(soft)})"
             )
         return Verdict(STRUCTURE_UNRESOLVED, 0.0, tuple(reasons), (), ())
+
+    if free_molecule_shown and junction_shown and not integration_shown:
+        # The two structural channels contradict each other, and neither
+        # wins: report both and resolve nothing.  The alternative -- calling
+        # `episomal` over a host-virus junction in the same read -- asserts a
+        # free molecule while looking at evidence that it is not free.
+        copies = evidence.tandem_copies
+        detail = f" ({copies:g} tandem copies)" if copies is not None else ""
+        return Verdict(
+            STRUCTURE_UNRESOLVED,
+            0.0,
+            (
+                f"a {circ} read for this unit shows a free molecule{detail}, but the "
+                "same locus carries host sequence on one side: a free molecule has no "
+                "host junction at all",
+            ),
+            (
+                "structural channels disagree: circularity says free, a single host "
+                "flank says integrated; neither is decisive on its own",
+            ),
+            ("host_flank", "circularity"),
+        )
 
     if integration_shown:
         state = STRUCTURE_INTEGRATED
@@ -234,6 +271,11 @@ def resolve_structure(
             base = CONF_CIRCULAR
             reasons.append("read self-alignment closes the unit into a circle")
         if evidence.host_flank is not None:
+            # By here the flank channel can only be `no_flank`: `both_flanks`
+            # took the branch above and `one_flank` returned unresolved.  That
+            # is a measured absence of a junction, which is what corroborates
+            # a free molecule -- an unmeasured flank channel says nothing and
+            # is left out.
             channels.append("host_flank")
             reasons.append(f"no integration demonstrated at this locus ({evidence.host_flank})")
 

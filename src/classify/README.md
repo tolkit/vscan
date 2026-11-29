@@ -23,6 +23,15 @@ Both are structural demonstrations contained in a single HiFi molecule. A 20 kb
 read can carry a complete 2.7 kb circular genome several times over, or carry a
 viral segment with host sequence on both sides.
 
+The two channels are weighed asymmetrically, on purpose. Host sequence on
+**both** sides is required to claim integration, because a single junction
+could be a chimeric read or the end of the molecule. But a single junction is
+still a junction, and a genuinely free molecule has none — so `one_flank` is
+enough to **block** a free call without licensing an integrated one. Circularity
+plus `one_flank` returns `unresolved`, with the disagreement reported as a
+conflict. `no_flank` is a measured absence of a junction and leaves a free call
+standing; an empty flank cell says nothing either way.
+
 Coverage ratio, read-level 5mC, ORF integrity, inverted repeats,
 presence/absence across individuals and the small-RNA profile are
 **corroboration**. They move the confidence, they are reported, and they can
@@ -44,7 +53,7 @@ infectious virus.
 
 | Channel | How it is measured | What it points to |
 | --- | --- | --- |
-| `host_flank` | align the read to the host assembly; host match required on both flanks | integration at that locus in that individual |
+| `host_flank` | align the read to the host assembly; host match required on both flanks to claim integration, one flank blocks a free call | integration at that locus in that individual |
 | `circularity` | self-alignment of the read; tandem repeats of one unit | active rolling-circle replication |
 | `coverage_state` | depth of mapped HiFi reads against the host genome median | near 1x or 0.5x fits integration; decoupled depth fits an episomal molecule |
 | `orf_integrity` | ORF prediction plus reference alignment; frameshifts and premature stops | intact ORFs are necessary for reactivation; disrupted indicates a fossil |
