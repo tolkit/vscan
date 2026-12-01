@@ -122,14 +122,20 @@ A candidate must beat its best decoy hit by a bit-score margin, set empirically
 at 10 by the published recommendation. The benchmark sweeps it rather than
 trusting it. See [`../src/libraries/README.md`](../src/libraries/README.md).
 
-> **Open decision.** Four models currently sit in both the profile and the decoy
-> library (`PF00075`, `PF00078`, `PF00136`, `PF13975`). A model in both scores
-> margin zero, so every candidate resting on it is rejected. That is defensible
-> for a genuinely non-discriminating domain, but `PF00078` (RVT_1) is also the
-> main marker for the class VII fossils that make up the bulk of the truth set,
-> so as it stands their recall would be near zero. `vscan-classify evidence`
-> warns about this, and `--fail-on-shared-models` turns the warning into an
-> error. Settle it before the benchmark runs.
+> **Open decision, now with a measurement.** Four models sit in both the profile
+> and the decoy library (`PF00075`, `PF00078`, `PF00136`, `PF13975`). A model in
+> both scores margin zero, so every candidate resting on it is rejected.
+> `vscan-classify evidence` warns about this and `--fail-on-shared-models` turns
+> the warning into an error.
+>
+> On the five-species pilot, 81,951 proteins carried a hallmark hit and the gate
+> rejected 81,132 candidate loci, 75,085 of them on `RVT_1` — the host
+> LTR-retroelement load, which is what the arrangement is for. Class VII
+> detection did **not** collapse with it: the
+> surviving 1,867 class VII candidates rest on `Caulimovir_coat_dom` (1,368) and
+> `RVP` (499), neither shared. So the cost of keeping `PF00078` in both libraries
+> is measured, not hypothetical, and it is paid in `RVT_1`-only loci. What it
+> does to recall is still unknown, because that needs the truth set.
 
 ## The bounded sampling frame
 
@@ -164,11 +170,11 @@ credibility.
   against what is known rather than what exists.
 * A spike-in is cleaner than a real infection, so a simulated limit of detection
   is optimistic.
-* The methylation channel depends on deposited DToL HiFi data retaining its MM
-  and ML tags. **Check this in week one.** If the reads were converted to FASTQ
-  before deposition the channel is unobtainable from public data — which is
-  itself a clean argument for generating new data, since methylation would then
-  only come from your own sequencing.
+* The methylation channel is **unobtainable from deposited DToL data**, checked
+  and settled: none of the five pilot species retains MM/ML base-modification
+  tags, 2021 Sequel II and 2024 Revio alike, because the deposited files are
+  trimmed FASTA. 5mC can therefore only come from new sequencing, which is a
+  clean argument for generating it rather than a gap in the method.
 
 ## Running it
 

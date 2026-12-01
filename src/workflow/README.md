@@ -13,7 +13,13 @@ The classification itself is not done here. It lives in the Python package at
 `params.classify_path` (default `<workflow>/../classify`). The package is not
 assumed to be pip-installed anywhere.
 
-Nothing in here has been run. It is a skeleton for review.
+Run on real data: five plant species, both arms, ten samples (`vscan_test5`,
+2026-11-26/27). Measured cost per sample, from `results/pipeline_info/trace_test5.txt`
+on 150k-read subsets (1.2–2.6 Gbp): `TRANSLATE` 44–46 min and single-threaded,
+`LOCUS_COVERAGE` 8–10 min on 16 cores at 9.6 GB peak against a 64 GB request,
+everything else under a minute. `TRANSLATE` is the wall-clock bottleneck it was
+predicted to be and has not yet been split and scattered; a full ToL read set is
+4–9× these subsets, so budget 3–7 h per sample.
 
 ## The two arms
 
@@ -40,7 +46,7 @@ Which evidence channels each arm can obtain:
 | --- | --- | --- |
 | host flank (`MAP_TO_HOST`) | yes, but the locus's own position in the assembly is a trivial self hit that must be discounted | yes, and non-trivially: host sequence either side of the viral segment within one read is a junction pair |
 | circularity (`SELF_ALIGN`) | no — the assembler has already collapsed tandem copies | yes |
-| coverage (`LOCUS_COVERAGE`) | only when the samplesheet also gives `reads` | yes |
+| coverage (`LOCUS_COVERAGE`) | yes, when the samplesheet also gives `reads`: 211/216, 20/20, 98/98, 1/4 and 3/3 loci measured on the pilot | **no, and it fails silently** — see below |
 | ORF integrity (`ORF_INTEGRITY`) | yes, with `--reference_proteins` | yes, with `--reference_proteins` |
 | inverted repeats (`INVERTED_REPEATS`) | gated off, tool not installed | gated off, tool not installed |
 | methylation (`METHYLATION`) | needs a `bam` with MM/ML; gated off | needs a `bam` with MM/ML; gated off |
@@ -53,6 +59,22 @@ and the Python package leaves the cell empty. `no_flank` means the read was
 mapped to the host assembly and no host sequence was found either side; an
 empty `host_flank` cell means it was never mapped. Do not replace the
 placeholder with an empty PAF or BED — that would read as a measured negative.
+
+> **Known defect: the coverage channel is dead in the read arm** (found
+> 2026-11-30, not yet fixed). `LOCUS_COVERAGE` maps the reads to the host
+> assembly and then runs `samtools depth -b <loci.bed>` over that BAM. In the
+> read arm the candidate windows are intervals **on reads**, so `loci.bed`
+> names `m84047_240209_114632_s1/201461365/ccs` while the BAM's references are
+> host contigs (`OZ073117.1`). Nothing matches, `samtools depth` exits 0, and
+> `<sample>.depth.tsv` is written at 0 bytes. On the pilot that is all five
+> read samples: 0 of 1,621 read-arm loci carry a `coverage_state`, after 8–10
+> min on 16 cores and ~9 GB each. The call tables are not wrong — an
+> unmeasured channel is reported empty, as above — but the channel that would
+> show an episomal molecule's depth decoupling from the host median is
+> unavailable in the one arm that could see an episomal molecule. The fix is to
+> take the depth at the locus's **host** position from `MAP_TO_HOST`'s
+> alignment, or to compute read-arm depth against the candidate windows
+> themselves, not against the host BAM.
 
 ## The specificity gate
 
@@ -128,13 +150,14 @@ Farm specifics, all in `conf/farm.config`:
 - **`TMPDIR` is `/tmp` inside every job**, set in `nextflow.config`. Node-local,
   never Lustre: tools in this group have run ~30× slower with scratch on
   Lustre. The `samtools sort` in `LOCUS_COVERAGE` uses it explicitly.
-- **Memory** is requested in the two forms LSF wants here. Nextflow emits `-M`
-  from each process's `memory` directive, with `executor.perJobMemLimit = true`
-  so that figure is per job rather than per core; `clusterOptions` adds the
-  `-R 'select[mem>N] rusage[mem=N]'` half, derived from the same directive so
-  the two cannot disagree. If a future LSF configuration needs `-M` spelled out
-  explicitly instead, set `perJobMemLimit = false` and prepend it in
-  `clusterOptions` — do not do both silently, since LSF honours the last `-M`.
+- **Memory** comes entirely from each process's `memory` directive, with
+  `executor.perJobMemLimit = true` so the `-M` Nextflow emits is per job rather
+  than per core. Nextflow 25.10 also emits the `-R 'select[mem>N] rusage[mem=N]'`
+  half and `span[hosts=1]` by itself, so **do not add a `clusterOptions` closure
+  for memory or span**: LSF rejects a duplicate `span` section and every
+  multi-core process becomes unsubmittable, while single-core ones survive, so
+  the breakage first appears at `MAP_TO_HOST`. `conf/farm.config` carries the
+  long form of this note.
 - **Queue** is chosen from each process's `time`: ≤12 h `normal`, ≤48 h `long`,
   ≤7 d `week`, longer `basement`. A process that doubles its time on retry can
   therefore change queue on retry, which is intended.
