@@ -39,7 +39,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Iterable, Iterator, Sequence
+from typing import Iterable, Iterator, NamedTuple, Sequence
 
 from .schema import (
     CIRC_CIRCULAR,
@@ -66,6 +66,7 @@ from .schema import (
     Locus,
     SchemaError,
     read_tsv,
+    unit_length_fits_class,
 )
 
 
@@ -518,12 +519,26 @@ def flank_state(
     return FLANK_NONE, left or None, right or None
 
 
+class Circularity(NamedTuple):
+    """What a read's self-alignment shows about the molecule it came from."""
+
+    #: `CIRC_CONCATEMER`, `CIRC_CIRCULAR`, `CIRC_LINEAR`, or `None` when the
+    #: read was never self-aligned.
+    state: str | None = None
+    #: Tandem copies of the unit, ``span / offset``.
+    copies: float | None = None
+    #: The repeat period, in bp: the length of the molecule being claimed.
+    unit_bp: int | None = None
+
+
 def circularity_state(
     read_id: str,
     alignments: Sequence[PafRecord],
     read_len: int | None = None,
     thresholds: Thresholds = DEFAULT_THRESHOLDS,
-) -> tuple[str | None, float | None]:
+    viral_segment: tuple[int, int] | None = None,
+    baltimore_class: str | None = None,
+) -> Circularity:
     """Circular, concatemeric or linear, from a read's self-alignment.
 
     A rolling-circle product aligns to itself at a constant offset: the
@@ -533,8 +548,10 @@ def circularity_state(
     its suffix matching its prefix — is circular without being
     concatemeric.
 
-    Two things that look like this and are not, both of which the pilot's
-    first real-data run produced in quantity:
+    Five things that look like this and are not.  All five were found in the
+    pilot's own output, and between them they produced every positive call it
+    made, so each one is refused here rather than reported and left to the
+    reader:
 
     * **A reverse-strand self-alignment is an inverted repeat, not a tandem
       one.**  Head-to-tail orientation is the whole content of the
@@ -545,6 +562,26 @@ def circularity_state(
     * **A local repeat is not a concatemer.**  ``span / offset`` counts copies
       inside the aligned block, which says nothing about the rest of the
       molecule, so the array also has to account for most of the read.
+    * **The read's own diagonal is not closure.**  An ``offset == 0``
+      alignment is the sequence against itself whatever its length, and a
+      near-zero offset is that diagonal plus an indel.  Skipping it only when
+      its block covered 95% of the read let a diagonal trimmed to 91.8% fall
+      through to the closure test and return `circular`; one of the pilot's
+      14 positive calls rested on exactly that.
+    * **Closure in the host flank is the array period, not a circle.**  When
+      ``viral_segment`` is given, the repeated block has to overlap the viral
+      segment on one side or the other: if a molecule really carries the unit
+      twice, the hallmark is in both copies.  A host repeat either side of a
+      single integrated copy also makes the read's suffix match its prefix,
+      and that is what 10 of the pilot's 15 non-linear verdicts were.
+    * **The period has to be a length the claimed virus can have.**  With
+      ``baltimore_class`` given, the implied unit is checked against
+      `VIRAL_UNIT_BP`: a 344 bp period is a satellite monomer, not a
+      caulimovirid, and a class I genome cannot close inside a HiFi read.
+
+    The two gates that need the locus — ``viral_segment`` and
+    ``baltimore_class`` — are optional so that the channel can still be asked
+    about a bare read, but the pipeline always passes both.
     """
     # A self-alignment is the sequence against itself.  Some pipelines align
     # it to a renamed copy (``<name>__copy``) rather than to the identical
@@ -565,13 +602,34 @@ def circularity_state(
         if is_self(aln) and aln.block_len >= thresholds.min_self_align_bp
     ]
     if not self_alignments:
-        return (CIRC_LINEAR, None) if alignments else (None, None)
+        return Circularity(CIRC_LINEAR) if alignments else Circularity()
 
     length = read_len or max(aln.query_len for aln in self_alignments)
+
+    def touches_viral_segment(aln: PafRecord) -> bool:
+        """Does either copy of the repeated block cover the viral segment?
+
+        Asked of both sides because the two blocks are the two copies: the
+        hallmark need only sit in one of them for the repeat to be a repeat
+        of the viral unit rather than of its host surroundings.
+        """
+        if viral_segment is None:
+            return True
+        # The segment is 1-based inclusive (`viral_segment_in_window`); PAF
+        # blocks are 0-based half-open, so shift the start to compare them.
+        lo, hi = min(viral_segment) - 1, max(viral_segment)
+        return any(
+            min(end, hi) > max(start, lo)
+            for start, end in (
+                (aln.query_start, aln.query_end),
+                (aln.target_start, aln.target_end),
+            )
+        )
+
     best_copies = 0.0
     best_offset = 0
     best_span = 0
-    closes = False
+    close_offset = 0
 
     for aln in self_alignments:
         # Same strand only: see the docstring.  An inverted repeat tells us
@@ -579,19 +637,14 @@ def circularity_state(
         if aln.strand != "+":
             continue
         offset = abs(aln.target_start - aln.query_start)
-        # The trivial self-diagonal: the read aligned to itself end to end.
-        if offset == 0 and aln.block_len >= 0.95 * length:
-            continue
+        # The diagonal, and the diagonal plus an indel.  Neither is a second
+        # copy of anything, at any block length.
         if offset < thresholds.min_self_align_bp:
-            # A near-zero offset is the diagonal again, or a tandem repeat
-            # too short to be a viral unit.
-            if aln.query_start <= thresholds.max_flank_gap_bp and (
-                length - aln.target_end
-            ) <= thresholds.max_flank_gap_bp:
-                closes = True
+            continue
+        if not touches_viral_segment(aln):
             continue
         span = aln.query_end - aln.query_start + offset
-        copies = span / offset if offset else 0.0
+        copies = span / offset
         if copies > best_copies:
             best_copies = copies
             best_offset = offset
@@ -601,14 +654,26 @@ def circularity_state(
             aln.query_end >= length - thresholds.max_flank_gap_bp
             and aln.target_start <= thresholds.max_flank_gap_bp
         ):
-            closes = True
+            close_offset = max(close_offset, offset)
 
+    copies_out = round(best_copies, 2) if best_copies else None
     spans_the_read = length <= 0 or best_span >= thresholds.min_tandem_span_fraction * length
-    if best_copies >= thresholds.min_tandem_copies and best_offset and spans_the_read:
-        return CIRC_CONCATEMER, round(best_copies, 2)
-    if closes:
-        return CIRC_CIRCULAR, round(best_copies, 2) if best_copies else None
-    return CIRC_LINEAR, round(best_copies, 2) if best_copies else None
+    concatemeric = (
+        best_copies >= thresholds.min_tandem_copies and best_offset and spans_the_read
+    )
+
+    # The period is the length of the molecule being claimed, so it is only a
+    # claim worth making if a virus of this class can be that long.
+    unit_bp = best_offset if concatemeric else close_offset
+    unit_bp = unit_bp or None
+    if unit_length_fits_class(baltimore_class, unit_bp) is False:
+        return Circularity(CIRC_LINEAR, copies_out, unit_bp)
+
+    if concatemeric:
+        return Circularity(CIRC_CONCATEMER, copies_out, unit_bp)
+    if close_offset:
+        return Circularity(CIRC_CIRCULAR, copies_out, unit_bp)
+    return Circularity(CIRC_LINEAR, copies_out, None)
 
 
 # --------------------------------------------------------------------------
@@ -957,13 +1022,20 @@ def build_candidates(
             evidence.host_flank_bp_left = left
             evidence.host_flank_bp_right = right
 
-        # 2. circularity
+        # 2. circularity.  The viral segment and the class are both passed:
+        #    a repeat that misses the hallmark, or whose period no virus of
+        #    this class could have, is not evidence about a viral molecule.
         if self_alignments:
-            state, copies = circularity_state(
-                seq_id, self_alignments.get(seq_id, ()), thresholds=thresholds
+            circ = circularity_state(
+                seq_id,
+                self_alignments.get(seq_id, ()),
+                thresholds=thresholds,
+                viral_segment=(start, end) if start and end else None,
+                baltimore_class=profile_classes.get(hit.query) or None,
             )
-            evidence.circularity = state
-            evidence.tandem_copies = copies
+            evidence.circularity = circ.state
+            evidence.tandem_copies = circ.copies
+            evidence.tandem_unit_bp = circ.unit_bp
 
         # 3. coverage against the host median
         if depths and start and end and inputs.host_median:
@@ -1124,16 +1196,28 @@ def build_candidates_from_loci(
             evidence.host_flank_bp_left = left
             evidence.host_flank_bp_right = right
 
-        # 2. circularity, from the window against itself
+        # 2. circularity, from the window against itself.  The viral segment
+        #    and the class are both passed: a repeat that misses the hallmark,
+        #    or whose period no virus of this class could have, says nothing
+        #    about a viral molecule.  Note that this is the *same* window the
+        #    flanks were measured on, so what it can show is limited —
+        #    `classify.resolve_structure` is where that is weighed.
         if self_alignments:
-            state, copies = circularity_state(
+            circ = circularity_state(
                 window.locus_id,
                 self_alignments.get(window.locus_id, ()),
                 read_len=window.window_length,
                 thresholds=thresholds,
+                viral_segment=segment,
+                baltimore_class=(
+                    window.baltimore_class
+                    or profile_classes.get(window.profile_id)
+                    or None
+                ),
             )
-            evidence.circularity = state
-            evidence.tandem_copies = copies
+            evidence.circularity = circ.state
+            evidence.tandem_copies = circ.copies
+            evidence.tandem_unit_bp = circ.unit_bp
 
         # 3. coverage against the host median
         if depths and window.start and window.end and inputs.host_median:

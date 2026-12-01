@@ -32,6 +32,42 @@ plus `one_flank` returns `unresolved`, with the disagreement reported as a
 conflict. `no_flank` is a measured absence of a junction and leaves a free call
 standing; an empty flank cell says nothing either way.
 
+### What circularity is allowed to show (and what it is not)
+
+Circularity is the weaker of the two structural channels, because far more
+things make a read self-align than a circular molecule. Five of them were
+found in the pilot's own output on 2026-11-30, and between them they had
+produced **every positive call it made**. Each is now refused in
+`evidence.circularity_state` rather than reported and left to the reader:
+
+| Refused | Because |
+| --- | --- |
+| reverse-strand self-alignment | an inverted repeat is a hairpin, not a tandem array; on the pilot, 62–80% of non-trivial self-alignments in two species |
+| a local repeat that does not span the read | a rolling-circle concatemer *is* the molecule (`min_tandem_span_fraction`) |
+| the read's own diagonal, at any block length | `offset == 0` is the sequence against itself; a diagonal trimmed to 91.8% used to fall through and return `circular`, which is one of the pilot's 14 positive calls on its own |
+| closure that misses the hallmark | if a molecule carries the unit twice, the hallmark is in both copies. A host repeat either side of one integrated copy also makes the suffix match the prefix, and that was 10 of the pilot's 15 non-linear verdicts |
+| a period no virus of that class can have | the period is the length of the molecule being claimed, so it is checked against `schema.VIRAL_UNIT_BP`. A 344 bp satellite monomer is not a caulimovirid, and a class I genome cannot close inside a HiFi read at all |
+
+The period is written to `tandem_unit_bp` whether it is accepted or refused,
+because the lesson of the first run is that a number nothing asserts on is not
+a check.
+
+On the five-species pilot these five gates take the non-linear verdicts from
+15 to **2**, both `circular` with periods of 8,325 bp and 8,092 bp over a
+`Caulimovir_coat_dom` hit — caulimovirid-length units, which is what a real one
+would look like.
+
+**A free copy has to be a different molecule.** `circularity` is measured on the
+same window as `host_flank`, so when a read carries host sequence on both sides
+*and* self-aligns, that is one molecule claimed to be integrated and free at
+once. `resolve_structure` records it as a conflict and keeps the integrated
+call; it does not read it as a free copy alongside the integrated one, which is
+what gave the pilot 14 confident `integrated_reactivatable` calls. The real
+case — the endogenous banana streak virus situation — needs a free copy on
+another read, which arrives as `free_copy_read_id`. **No process computes that
+yet**, so the activity axis currently rests on the ORF channel alone, and that
+needs `--reference_proteins`.
+
 Coverage ratio, read-level 5mC, ORF integrity, inverted repeats,
 presence/absence across individuals and the small-RNA profile are
 **corroboration**. They move the confidence, they are reported, and they can
@@ -45,16 +81,17 @@ directly in `tests/test_classify.py::TestUnresolvedRule`.
 Intact ORFs are necessary for reactivation, so a disrupted unit is a fossil
 whatever else it shows. Among intact units, 5mC and the small-RNA profile
 separate repressed from de-repressed. Observed replication at an integrated
-locus outranks both: a concatemeric read for an integrated unit is the
-endogenous banana streak virus situation, where an integrated element releases
-infectious virus.
+locus outranks both — the endogenous banana streak virus situation, where an
+integrated element releases infectious virus — but the free molecule has to be
+a *different* read from the one carrying the host junctions, for the reason
+below.
 
 ## The eight evidence channels
 
 | Channel | How it is measured | What it points to |
 | --- | --- | --- |
 | `host_flank` | align the read to the host assembly; host match required on both flanks to claim integration, one flank blocks a free call | integration at that locus in that individual |
-| `circularity` | self-alignment of the read; tandem repeats of one unit | active rolling-circle replication |
+| `circularity` | self-alignment of the read: same-strand, read-spanning, over the hallmark, at a period the Baltimore class allows | active rolling-circle replication, on *that* molecule |
 | `coverage_state` | depth of mapped HiFi reads against the host genome median | near 1x or 0.5x fits integration; decoupled depth fits an episomal molecule |
 | `orf_integrity` | ORF prediction plus reference alignment; frameshifts and premature stops | intact ORFs are necessary for reactivation; disrupted indicates a fossil |
 | `inverted_repeat` | repeat annotation of the flanking sequence | the recombination model for endogenous banana streak virus release requires them |

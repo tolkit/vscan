@@ -241,6 +241,8 @@ def resolve_structure(
             ("host_flank", "circularity"),
         )
 
+    own_conflicts: list[str] = []
+
     if integration_shown:
         state = STRUCTURE_INTEGRATED
         base = CONF_FLANK
@@ -250,14 +252,30 @@ def resolve_structure(
         if left is not None and right is not None:
             span = f" ({left} bp left, {right} bp right)"
         reasons.append(f"host sequence flanks the viral segment on both sides{span}")
-        if free_molecule_shown:
-            # Integration is demonstrated and a free copy of the same unit
-            # is present: the replication-competent endogenous element case.
+        if evidence.free_copy_read_id:
+            # Integration is demonstrated here and a free copy of the same
+            # unit is on another molecule: the replication-competent
+            # endogenous element case, the one the pilot is looking for.
             channels.append("circularity")
             base = CONF_BOTH_STRUCTURAL
             reasons.append(
-                f"a {circ} read for the same unit shows a free molecule alongside "
-                "the integrated copy"
+                f"read {evidence.free_copy_read_id} carries a free copy of the same "
+                "unit alongside the integrated one"
+            )
+        elif free_molecule_shown:
+            # No free copy on another read, and `circularity` was measured on
+            # THIS molecule -- the one carrying
+            # host sequence on both sides.  One molecule is either free or
+            # integrated, so this is the two structural channels disagreeing,
+            # not an integrated copy plus a free one.  Reading it as a free
+            # copy is what gave the pilot 14 confident `reactivatable` calls
+            # on reads whose self-alignment closes in the host flank.  A real
+            # free copy is a different read, and arrives as `free_copy_read_id`.
+            channels.append("circularity")
+            own_conflicts.append(
+                f"structural channels disagree on one molecule: it self-aligns as "
+                f"{circ} while carrying host sequence on both sides; a free copy "
+                f"would have to be a different read"
             )
     else:
         state = STRUCTURE_FREE
@@ -280,6 +298,7 @@ def resolve_structure(
             reasons.append(f"no integration demonstrated at this locus ({evidence.host_flank})")
 
     corroborations, conflicts, soft_channels = _structural_support(evidence, state, config)
+    conflicts = own_conflicts + conflicts
     channels.extend(soft_channels)
     reasons.extend(corroborations)
     return Verdict(
@@ -376,11 +395,19 @@ def resolve_activity(
 
     # Observed replication at an integrated locus outranks the predictive
     # channels: the element is not merely intact, it is producing molecules.
-    if evidence.circularity in (CIRC_CONCATEMER, CIRC_CIRCULAR):
+    #
+    # The observation has to be a *different* molecule from the one that
+    # carries the host junctions, because this locus's own read is integrated
+    # by the evidence that got us here -- it cannot also be the free copy.
+    # `resolve_structure` records the same-molecule case as a conflict, and
+    # this branch deliberately does not fire on it: that is what turned 14
+    # host-flanked reads whose self-alignment closes in the host repeat into
+    # confident `integrated_reactivatable` calls on the five-species pilot.
+    if evidence.free_copy_read_id:
         channels.append("circularity")
         reasons.append(
-            f"a {evidence.circularity} read for this unit shows the integrated element "
-            "is releasing free molecules"
+            f"read {evidence.free_copy_read_id} carries a free copy of this unit, so "
+            "the integrated element is releasing free molecules"
         )
         corroborations, conflicts, soft = _activity_support(
             evidence, ACTIVITY_REACTIVATABLE

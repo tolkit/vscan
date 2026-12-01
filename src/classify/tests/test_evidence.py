@@ -209,34 +209,106 @@ class TestCircularity(unittest.TestCase):
 
     def test_a_constant_offset_self_alignment_is_a_concatemer(self):
         # A 2.7 kb unit repeated inside a 20 kb read: copies at +2700.
-        state, copies = circularity_state(
-            "read1", [self.self_paf(0, 17300, 2700, 20000)]
-        )
-        self.assertEqual(state, CIRC_CONCATEMER)
-        self.assertGreater(copies, 7.0)
+        circ = circularity_state("read1", [self.self_paf(0, 17300, 2700, 20000)])
+        self.assertEqual(circ.state, CIRC_CONCATEMER)
+        self.assertGreater(circ.copies, 7.0)
+        self.assertEqual(circ.unit_bp, 2700)
 
     def test_the_trivial_diagonal_is_not_a_concatemer(self):
-        state, _copies = circularity_state(
-            "read1", [self.self_paf(0, 20000, 0, 20000)]
+        circ = circularity_state("read1", [self.self_paf(0, 20000, 0, 20000)])
+        self.assertEqual(circ.state, CIRC_LINEAR)
+
+    def test_a_trimmed_diagonal_is_not_closure(self):
+        # The pilot bug, minimal.  The read against itself at offset 0 was
+        # skipped only when its block covered 95% of the read; a diagonal
+        # trimmed to 91.8% fell through to the closure test, where
+        # query_start=481 <= max_flank_gap_bp=500 and the target ran to the
+        # end, and came back `circular`.  One of the 14 positive calls on the
+        # five-species pilot was this and nothing else.
+        full = self.self_paf(0, 5876, 0, 5876, length=5876)
+        trimmed = self.self_paf(481, 5876, 481, 5876, length=5876)
+        self.assertEqual(
+            circularity_state("read1", [full], read_len=5876).state, CIRC_LINEAR
         )
-        self.assertEqual(state, CIRC_LINEAR)
+        self.assertEqual(
+            circularity_state("read1", [full, trimmed], read_len=5876).state,
+            CIRC_LINEAR,
+        )
 
     def test_a_suffix_matching_a_prefix_closes_the_molecule(self):
-        state, _copies = circularity_state(
-            "read1", [self.self_paf(18800, 20000, 0, 1200)]
+        circ = circularity_state("read1", [self.self_paf(18800, 20000, 0, 1200)])
+        self.assertEqual(circ.state, CIRC_CIRCULAR)
+        self.assertEqual(circ.unit_bp, 18800)
+
+    def test_closure_that_misses_the_viral_segment_is_the_array_period(self):
+        # [host ... viral ... host] with the same host repeat at both ends:
+        # the suffix matches the prefix, and none of it is the virus.  Ten of
+        # the pilot's 15 non-linear verdicts were this shape, including the
+        # read that produced its one `episomal` call.
+        closure = self.self_paf(18800, 20000, 0, 1200)
+        self.assertEqual(
+            circularity_state(
+                "read1", [closure], viral_segment=(9000, 9400)
+            ).state,
+            CIRC_LINEAR,
         )
-        self.assertEqual(state, CIRC_CIRCULAR)
+
+    def test_closure_over_the_viral_segment_is_still_a_circle(self):
+        # The control for the test above: if the molecule really carries the
+        # unit twice, the hallmark is inside the repeated block.
+        closure = self.self_paf(18800, 20000, 0, 1200)
+        self.assertEqual(
+            circularity_state(
+                "read1", [closure], viral_segment=(19000, 19600)
+            ).state,
+            CIRC_CIRCULAR,
+        )
+
+    def test_a_satellite_period_is_not_a_viral_genome(self):
+        # 344 bp at 30 copies inside a 15.5 kb read: arithmetically a tandem
+        # array, biologically a satellite monomer.  Two of the pilot's
+        # concatemer verdicts were this, at 344 bp and 383 bp.
+        circ = circularity_state(
+            "read1",
+            [self.self_paf(0, 10107, 344, 10451, length=15546)],
+            read_len=15546,
+            baltimore_class="VII",
+        )
+        self.assertEqual(circ.state, CIRC_LINEAR)
+        # The period is still reported: refused, not hidden.
+        self.assertEqual(circ.unit_bp, 344)
+
+    def test_a_caulimovirid_period_is_accepted(self):
+        circ = circularity_state(
+            "read1",
+            [self.self_paf(0, 12500, 7500, 20000)],
+            baltimore_class="VII",
+        )
+        self.assertEqual(circ.state, CIRC_CONCATEMER)
+        self.assertEqual(circ.unit_bp, 7500)
+
+    def test_a_class_i_genome_cannot_close_inside_a_read(self):
+        # 100 kb and up does not fit in a HiFi read, so circularity can never
+        # show a free class I molecule.  The pilot made one such call, on a
+        # host B-family polymerase in a 12 kb read.
+        circ = circularity_state(
+            "read1",
+            [self.self_paf(0, 10161, 383, 10544, length=12418)],
+            read_len=12418,
+            baltimore_class="I",
+        )
+        self.assertEqual(circ.state, CIRC_LINEAR)
 
     def test_an_alignment_to_another_read_is_ignored(self):
         other = self.self_paf(0, 17300, 2700, 20000)
         other.target = "read2"
-        state, _copies = circularity_state("read1", [other])
-        self.assertEqual(state, CIRC_LINEAR)
+        self.assertEqual(circularity_state("read1", [other]).state, CIRC_LINEAR)
 
     def test_no_alignments_at_all_means_not_measured(self):
-        state, copies = circularity_state("read1", [])
-        self.assertIsNone(state)
-        self.assertIsNone(copies)
+        circ = circularity_state("read1", [])
+        self.assertIsNone(circ.state)
+        self.assertIsNone(circ.copies)
+        self.assertIsNone(circ.unit_bp)
 
     def test_a_reverse_strand_self_alignment_is_not_a_concatemer(self):
         # An inverted repeat, not a tandem one.  Head-to-tail orientation is
@@ -247,8 +319,9 @@ class TestCircularity(unittest.TestCase):
         # fabricated "recovered genomes" whose copies agreed at 28-34%.
         inverted = self.self_paf(0, 17300, 2700, 20000)
         inverted.strand = "-"
-        state, _copies = circularity_state("read1", [inverted])
-        self.assertNotEqual(state, CIRC_CONCATEMER)
+        self.assertNotEqual(
+            circularity_state("read1", [inverted]).state, CIRC_CONCATEMER
+        )
 
     def test_a_local_repeat_is_not_a_concatemer(self):
         # The real shape of the second false-positive class: a 694 bp
@@ -256,26 +329,30 @@ class TestCircularity(unittest.TestCase):
         # 2.36 and that is arithmetically true of the 1.2 kb it covers, but a
         # rolling-circle concatemer IS the molecule, so the array has to
         # account for most of the read.
-        state, _copies = circularity_state(
-            "read1", [self.self_paf(0, 693, 511, 1204, length=13490)]
+        self.assertNotEqual(
+            circularity_state(
+                "read1", [self.self_paf(0, 693, 511, 1204, length=13490)]
+            ).state,
+            CIRC_CONCATEMER,
         )
-        self.assertNotEqual(state, CIRC_CONCATEMER)
 
     def test_an_array_spanning_the_read_is_still_a_concatemer(self):
         # The guard above must not reject the real thing: same offset and
         # unit, but the array now runs the length of the molecule.
-        state, copies = circularity_state(
+        circ = circularity_state(
             "read1", [self.self_paf(0, 12979, 511, 13490, length=13490)]
         )
-        self.assertEqual(state, CIRC_CONCATEMER)
-        self.assertGreater(copies, 7.0)
+        self.assertEqual(circ.state, CIRC_CONCATEMER)
+        self.assertGreater(circ.copies, 7.0)
 
     def test_the_copy_threshold_is_respected(self):
         thresholds = Thresholds(min_tandem_copies=20.0)
-        state, _copies = circularity_state(
-            "read1", [self.self_paf(0, 17300, 2700, 20000)], thresholds=thresholds
+        self.assertNotEqual(
+            circularity_state(
+                "read1", [self.self_paf(0, 17300, 2700, 20000)], thresholds=thresholds
+            ).state,
+            CIRC_CONCATEMER,
         )
-        self.assertNotEqual(state, CIRC_CONCATEMER)
 
 
 class TestStateFunctions(unittest.TestCase):
@@ -632,14 +709,40 @@ class TestLociTablePath(unittest.TestCase):
         loci = self.build(flanks=io.StringIO(elsewhere))
         self.assertEqual(loci[0].evidence.host_flank, FLANK_BOTH)
 
-    def test_a_renamed_self_copy_still_shows_circularity(self):
-        # SELF_ALIGN maps the window against a renamed copy of itself.
+    def test_a_renamed_self_copy_is_still_read_as_a_self_alignment(self):
+        # SELF_ALIGN maps the window against a renamed copy of itself, so the
+        # name test has to accept the copy -- and it does: the period and the
+        # copy count are both measured off it.  The verdict is still `linear`,
+        # because a 700 bp period is not a class VII genome (this fixture is
+        # class VII in a 5 kb window, where one cannot fit).
         renamed = (
             "S1__ctg1__7000_12000\t5001\t0\t4301\t+\tS1__ctg1__7000_12000__copy\t"
             "5001\t700\t5001\t4301\t4301\t60\n"
         )
-        loci = self.build(self_align=io.StringIO(renamed))
-        self.assertEqual(loci[0].evidence.circularity, CIRC_CONCATEMER)
+        evidence = self.build(self_align=io.StringIO(renamed))[0].evidence
+        self.assertEqual(evidence.tandem_unit_bp, 700)
+        self.assertGreater(evidence.tandem_copies, 7.0)
+        self.assertEqual(evidence.circularity, CIRC_LINEAR)
+
+    def test_a_period_the_class_allows_is_a_concatemer(self):
+        # The same shape with a class the period fits: a 1.2 kb unit in a
+        # 5 kb window, which a CRESS virus can be.
+        loci = self.LOCI.replace("\tVII\t", "\tII\t")
+        renamed = (
+            "S1__ctg1__7000_12000\t5001\t0\t3801\t+\tS1__ctg1__7000_12000__copy\t"
+            "5001\t1200\t5001\t3801\t3801\t60\n"
+        )
+        from vscan_classify.evidence import EvidenceInputs, build_candidates_from_loci
+
+        built = build_candidates_from_loci(
+            EvidenceInputs(
+                hits=io.StringIO(DOMTBLOUT),
+                loci=io.StringIO(loci),
+                self_align=io.StringIO(renamed),
+            )
+        )
+        self.assertEqual(built[0].evidence.circularity, CIRC_CONCATEMER)
+        self.assertEqual(built[0].evidence.tandem_unit_bp, 1200)
 
     def test_the_workflow_column_spellings_are_accepted(self):
         orfs = (

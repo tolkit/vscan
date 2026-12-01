@@ -90,6 +90,39 @@ BALTIMORE_CLASSES: tuple[str, ...] = ("I", "II", "VII")
 #: assembly process curated away.
 ARMS: tuple[str, ...] = ("assembly", "read")
 
+#: Plausible genome length per Baltimore class, in bp, generous at both ends.
+#: A circular or concatemeric read implies a repeat period, and that period is
+#: the length of the molecule being claimed — so it has to be a length the
+#: claimed virus can have.  Without this check a 344 bp satellite period inside
+#: a 15 kb read reports "30 tandem copies" of a caulimovirid, which is
+#: arithmetically true and biologically impossible; the pilot produced two.
+#:
+#: I: nucleocytoplasmic large DNA viruses, 100 kb to 2.5 Mb, which cannot
+#: close inside a HiFi read at all, so the same test refuses them.
+#: II: CRESS and friends — Nanoviridae segments ~1 kb, Circoviridae 1.7-2.1 kb,
+#: Genomoviridae ~2.2 kb, Geminiviridae 2.5-3.1 kb, Smacoviridae 2.3-2.9 kb.
+#: VII: Caulimoviridae, 7.2-9.8 kb.
+VIRAL_UNIT_BP: dict[str, tuple[int, int]] = {
+    "I": (100_000, 2_500_000),
+    "II": (800, 4_500),
+    "VII": (6_000, 11_000),
+}
+
+
+def unit_length_fits_class(baltimore_class: str | None, unit_bp: int | None) -> bool | None:
+    """Can a virus of this class have a genome this long?
+
+    ``None`` when the question cannot be asked — an unknown class or an
+    unmeasured period — which is different from ``False``, a measured period
+    that no virus of that class could have.
+    """
+    if not baltimore_class or unit_bp is None:
+        return None
+    bounds = VIRAL_UNIT_BP.get(baltimore_class)
+    if bounds is None:
+        return None
+    return bounds[0] <= unit_bp <= bounds[1]
+
 # --------------------------------------------------------------------------
 # evidence channel states
 # --------------------------------------------------------------------------
@@ -186,6 +219,17 @@ class Evidence:
     # 2. self-alignment of the read; tandem repeats of one unit
     circularity: str | None = None
     tandem_copies: float | None = None
+    #: The repeat period the self-alignment implies, in bp: the length of the
+    #: molecule a `circular` or `concatemer` verdict is claiming.  Written out
+    #: so the claim can be checked against `VIRAL_UNIT_BP` by eye as well as
+    #: by `unit_length_fits_class`.
+    tandem_unit_bp: int | None = None
+    #: The id of a *different* read carrying a free copy of this unit.  A
+    #: free copy alongside an integrated one is the endogenous banana streak
+    #: virus case, and it cannot be shown by the molecule that carries the
+    #: host junctions: one molecule is either free or integrated.  No process
+    #: computes this yet, so it is always unmeasured; see `src/classify/README.md`.
+    free_copy_read_id: str | None = None
 
     # 3. depth of mapped HiFi reads against the host genome median
     coverage_state: str | None = None
@@ -398,6 +442,8 @@ LOCUS_COLUMNS: tuple[str, ...] = (
     "host_flank_bp_right",
     "circularity",
     "tandem_copies",
+    "tandem_unit_bp",
+    "free_copy_read_id",
     "coverage_state",
     "coverage_ratio",
     "orf_integrity",
@@ -457,6 +503,7 @@ _INT_FIELDS = frozenset(
         "end",
         "host_flank_bp_left",
         "host_flank_bp_right",
+        "tandem_unit_bp",
         "orf_frameshifts",
         "orf_premature_stops",
         "individuals_present",

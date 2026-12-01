@@ -209,8 +209,7 @@ class TestStructure(unittest.TestCase):
         self.assertIn("a free molecule has no host junction", joined)
 
     def test_both_flanks_with_a_circular_read_is_still_integrated(self):
-        # The reactivatable case must not be caught by the new block: with
-        # both flanks, integration is shown and the circle is the bonus.
+        # Integration is shown either way, and that must not change.
         verdict = resolve_structure(
             Evidence(
                 host_flank=FLANK_BOTH,
@@ -220,7 +219,29 @@ class TestStructure(unittest.TestCase):
             )
         )
         self.assertEqual(verdict.state, STRUCTURE_INTEGRATED)
-        self.assertGreaterEqual(verdict.confidence, 0.95)
+
+    def test_a_concatemer_on_the_integrated_molecule_is_a_conflict_not_a_free_copy(self):
+        # One molecule cannot be both.  The self-alignment of a read that
+        # carries host sequence on both sides is a repeat in that read -- on
+        # the pilot, 10 of 15 closed in the host flank at the array period --
+        # so it is the channels disagreeing, and it must not raise confidence.
+        both = resolve_structure(
+            Evidence(
+                host_flank=FLANK_BOTH,
+                host_flank_bp_left=3100,
+                host_flank_bp_right=2800,
+                circularity=CIRC_CONCATEMER,
+                tandem_copies=3.4,
+            )
+        )
+        flank_only = resolve_structure(Evidence(host_flank=FLANK_BOTH))
+        self.assertEqual(both.state, STRUCTURE_INTEGRATED)
+        # Not a bonus: a recorded disagreement, which costs confidence like
+        # every other conflict rather than raising it to the maximum.
+        self.assertLess(both.confidence, flank_only.confidence)
+        self.assertTrue(both.conflicts)
+        self.assertIn("different read", " ".join(both.conflicts))
+        self.assertNotIn("free molecule alongside", " ".join(both.reasons))
 
     def test_coverage_agreeing_raises_confidence_and_disagreeing_lowers_it(self):
         bare = resolve_structure(Evidence(host_flank=FLANK_BOTH))
@@ -412,7 +433,25 @@ class TestEpisomal(unittest.TestCase):
 class TestIntegratedAndReplicating(unittest.TestCase):
     """The endogenous banana streak virus case: integrated and releasing virus."""
 
-    def test_flanks_plus_concatemer_is_reactivatable(self):
+    def test_flanks_plus_a_free_copy_on_another_read_is_reactivatable(self):
+        # The free copy is a *different* molecule from the integrated one.
+        evidence = Evidence(
+            host_flank=FLANK_BOTH,
+            host_flank_bp_left=2600,
+            host_flank_bp_right=3400,
+            circularity=CIRC_CONCATEMER,
+            tandem_copies=3.2,
+            free_copy_read_id="m64125e/42/ccs",
+        )
+        result = classify_locus(locus(evidence))
+        self.assertEqual(result.label, LABEL_INTEGRATED_REACTIVATABLE)
+        self.assertEqual(result.structure.state, STRUCTURE_INTEGRATED)
+        self.assertIn("m64125e/42/ccs", " ".join(result.reasons))
+
+    def test_flanks_plus_a_concatemer_on_the_same_read_is_not_reactivatable(self):
+        # The pilot's 14 positive calls, all of this shape: nothing says the
+        # unit was ever free, so `reactivatable` is unsupported and the ORF
+        # channel -- unmeasured here -- is what is left to decide activity.
         evidence = Evidence(
             host_flank=FLANK_BOTH,
             host_flank_bp_left=2600,
@@ -421,17 +460,20 @@ class TestIntegratedAndReplicating(unittest.TestCase):
             tandem_copies=3.2,
         )
         result = classify_locus(locus(evidence))
-        self.assertEqual(result.label, LABEL_INTEGRATED_REACTIVATABLE)
         self.assertEqual(result.structure.state, STRUCTURE_INTEGRATED)
-        self.assertIn("free molecule alongside", " ".join(result.reasons))
+        self.assertEqual(result.activity.state, ACTIVITY_UNRESOLVED)
+        self.assertEqual(result.label, LABEL_UNRESOLVED)
+        self.assertTrue(result.conflicts)
 
     def test_observed_replication_outranks_a_disrupted_orf_prediction(self):
-        # Replication is observed; an ORF prediction saying otherwise does not
-        # get to overrule a molecule that demonstrably exists.
+        # Replication is observed on another molecule; an ORF prediction
+        # saying otherwise does not get to overrule a molecule that
+        # demonstrably exists.
         evidence = Evidence(
             host_flank=FLANK_BOTH,
             circularity=CIRC_CONCATEMER,
             tandem_copies=4.0,
+            free_copy_read_id="m64125e/43/ccs",
             orf_integrity=ORF_DISRUPTED,
             orf_frameshifts=1,
         )
@@ -440,7 +482,11 @@ class TestIntegratedAndReplicating(unittest.TestCase):
 
     def test_structural_confidence_is_highest_when_both_channels_speak(self):
         both = resolve_structure(
-            Evidence(host_flank=FLANK_BOTH, circularity=CIRC_CONCATEMER)
+            Evidence(
+                host_flank=FLANK_BOTH,
+                circularity=CIRC_CONCATEMER,
+                free_copy_read_id="m64125e/44/ccs",
+            )
         )
         flank_only = resolve_structure(Evidence(host_flank=FLANK_BOTH))
         self.assertGreater(both.confidence, flank_only.confidence)
